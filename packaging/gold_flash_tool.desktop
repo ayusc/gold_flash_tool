@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GOLD FLASH TOOL
+GenericName=MediaTek Dimensity 6080 Flasher
+Comment=Universal Flash & Partition Tool for Redmi Note 13 5G / 13R Pro / Poco X6 Neo (Dimensity 6080)
+Exec=gold_flash_tool
+Icon=gold_flash_tool
+Categories=Development;Utility;
+Terminal=false
+StartupNotify=true
+StartupWMClass=gold_flash_tool

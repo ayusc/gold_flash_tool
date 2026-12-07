@@ -1,0 +1,1426 @@
+import os
+import sys
+import time
+import json
+from typing import List, Dict, Optional, Any
+
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QTabWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox
+)
+from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtGui import QIcon, QFont, QColor
+
+from core.engine import GoldEngine
+from core.device_info import PartitionInfo, DeviceInfo
+from core.paths import get_asset_path
+from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
+from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE, _checked_icon, _unchecked_icon
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal
+from ui.partition_table import PartitionTableWidget
+
+CRITICAL_PARTITIONS = {
+    "preloader", "nvram", "nvdata", "protect1", "protect2",
+    "proinfo", "persist", "sec1", "seccfg", "boot", "boot_a", "boot_b",
+    "vbmeta", "vbmeta_a", "vbmeta_b"
+}
+
+class WorkerThread(QThread):
+    log_signal = Signal(str, str)
+    progress_signal = Signal(int, int, str)
+    finished_signal = Signal(bool, str, object)
+
+    def __init__(self, task_type: str, engine: GoldEngine, **kwargs):
+        super().__init__()
+        self.task_type = task_type
+        self.engine = engine
+        self.kwargs = kwargs
+
+    def run(self):
+        self.engine.log_callback = lambda level, msg: self.log_signal.emit(level, msg)
+        self.engine.progress_callback = lambda cur, tot, msg: self.progress_signal.emit(cur, tot, msg)
+
+        try:
+            if self.task_type == "connect":
+                res = self.engine.connect()
+                self.finished_signal.emit(res, "connect", self.engine.device_info)
+
+            elif self.task_type == "read_partitions":
+                parts: List[PartitionInfo] = self.kwargs.get("partitions", [])
+                out_dir = self.kwargs.get("out_dir", "")
+                success = True
+                for p in parts:
+                    if self.engine._cancel_requested:
+                        break
+                    out_path = os.path.join(out_dir, f"{p.name}.img")
+                    ok = self.engine.read_partition(p.name, out_path)
+                    if not ok:
+                        success = False
+                self.finished_signal.emit(success, "read_partitions", out_dir)
+
+            elif self.task_type == "write_partition":
+                tasks = self.kwargs.get("tasks", [])
+                if not tasks:
+                    part_names = self.kwargs.get("part_names", [])
+                    if not part_names and "part_name" in self.kwargs:
+                        part_names = [self.kwargs["part_name"]]
+                    in_filepath = self.kwargs.get("in_filepath", "")
+                    tasks = [{"part_name": p, "file_path": in_filepath} for p in part_names]
+
+                tot_p = len(tasks)
+                success = True
+                for idx, t in enumerate(tasks, 1):
+                    if self.engine._cancel_requested:
+                        success = False
+                        break
+                    p_name = t["part_name"]
+                    f_path = t["file_path"]
+                    self.engine._current_partition_name = p_name
+                    self.engine._current_partition_index = idx
+                    self.engine._total_partitions = tot_p
+                    res = self.engine.write_partition(p_name, f_path)
+                    if not res:
+                        success = False
+                        break
+                names_done = ", ".join([t["part_name"] for t in tasks])
+                self.finished_signal.emit(success, "write_partition", names_done)
+
+            elif self.task_type == "flash_firmware":
+                parts_to_flash = self.kwargs.get("partitions", [])
+                res = self.engine.flash_scatter_partitions(parts_to_flash)
+                self.finished_signal.emit(res, "flash_firmware", len(parts_to_flash))
+
+            elif self.task_type == "erase_partition":
+                part_names = self.kwargs.get("part_names", [])
+                if not part_names and "part_name" in self.kwargs:
+                    part_names = [self.kwargs["part_name"]]
+                success = True
+                tot_p = len(part_names)
+                for idx, p_name in enumerate(part_names, 1):
+                    if self.engine._cancel_requested:
+                        success = False
+                        break
+                    self.engine._current_partition_name = p_name
+                    self.engine._current_partition_index = idx
+                    self.engine._total_partitions = tot_p
+                    res = self.engine.erase_partition(p_name)
+                    if not res:
+                        success = False
+                        break
+                self.finished_signal.emit(success, "erase_partition", ", ".join(part_names))
+
+            elif self.task_type == "format_userdata":
+                res = self.engine.format_userdata_metadata_cache()
+                self.finished_signal.emit(res, "format_userdata", None)
+
+            elif self.task_type == "unlock_bl":
+                res = self.engine.unlock_bootloader()
+                self.finished_signal.emit(res, "unlock_bl", None)
+
+            elif self.task_type == "lock_bl":
+                res = self.engine.lock_bootloader()
+                self.finished_signal.emit(res, "lock_bl", None)
+
+        except Exception as e:
+            self.log_signal.emit("error", f"Worker task exception: {e}")
+            self.finished_signal.emit(False, self.task_type, str(e))
+
+class MainWindow(QMainWindow):
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("GOLD FLASH TOOL - Redmi Note 13 5G / 13R Pro / Poco X6 Neo")
+        self.resize(1180, 800)
+        self.setMinimumSize(960, 660)
+        self.setStyleSheet(MATERIAL3_STYLE)
+
+        icon_path = get_asset_path("icon.png")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+        self.engine = GoldEngine()
+        self.worker: Optional[WorkerThread] = None
+        self.scatter_info: Optional[ScatterInfo] = None
+
+        self._init_ui()
+
+        self.log_terminal.append_log("info", "Welcome to GOLD FLASH TOOL!")
+
+    def _init_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        header_frame = QFrame()
+        header_frame.setObjectName("HeaderFrame")
+        header_layout = QHBoxLayout(header_frame)
+        header_layout.setContentsMargins(20, 14, 20, 14)
+        header_layout.setSpacing(16)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+
+        app_title = QLabel("⚡ GOLD FLASH TOOL")
+        app_title.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {M3_PALETTE['primary']}; letter-spacing: 0.5px;")
+        title_box.addWidget(app_title)
+
+        self.app_sub = QLabel("Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo (gold / iron)")
+        self.app_sub.setStyleSheet(f"font-size: 12px; color: {M3_PALETTE['text_secondary']};")
+        title_box.addWidget(self.app_sub)
+
+        header_layout.addLayout(title_box)
+        header_layout.addStretch()
+
+        author_badge = QLabel("Created by Ayus Chatterjee")
+        author_badge.setStyleSheet(f"""
+            background-color: rgba(229, 169, 60, 0.12);
+            color: {M3_PALETTE["primary"]};
+            border: 1px solid rgba(229, 169, 60, 0.4);
+            border-radius: 12px;
+            padding: 5px 14px;
+            font-weight: 700;
+            font-size: 11px;
+            letter-spacing: 0.5px;
+        """)
+        header_layout.addWidget(author_badge)
+
+        self.status_badge = StatusBadge()
+        header_layout.addWidget(self.status_badge)
+
+        main_layout.addWidget(header_frame)
+
+        self.tabs = QTabWidget()
+
+        tab_dashboard = self._build_dashboard_tab()
+        self.tabs.addTab(tab_dashboard, "📱  Device Connection")
+
+        tab_firmware = self._build_firmware_tab()
+        self.tabs.addTab(tab_firmware, "📦  Flash Firmware")
+
+        tab_partitions = self._build_partitions_tab()
+        self.tabs.addTab(tab_partitions, "💾  Partition Manager")
+
+        tab_quick = self._build_quick_tools_tab()
+        self.tabs.addTab(tab_quick, "⚡  Quick Tools")
+
+        tab_logs = self._build_logs_tab()
+        self.tabs.addTab(tab_logs, "📜  Live Console")
+
+        main_layout.addWidget(self.tabs, stretch=1)
+
+        bottom_frame = QFrame()
+        bottom_frame.setStyleSheet(f"background-color: {M3_PALETTE['surface_card']}; border-top: 1px solid {M3_PALETTE['outline']}; padding: 8px 16px;")
+        bottom_layout = QHBoxLayout(bottom_frame)
+        bottom_layout.setContentsMargins(14, 8, 14, 8)
+        bottom_layout.setSpacing(16)
+
+        self.status_label = QLabel("Ready • Waiting for device")
+        self.status_label.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px; font-weight: 500;")
+        bottom_layout.addWidget(self.status_label, stretch=2)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setFixedHeight(22)
+        bottom_layout.addWidget(self.progress_bar, stretch=3)
+
+        main_layout.addWidget(bottom_frame)
+
+    def _build_dashboard_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(16)
+
+        left_col = QVBoxLayout()
+        left_col.setSpacing(16)
+
+        conn_card = M3Card("Device Connection", "Connect via native Preloader USB VCOM mode")
+
+        self.btn_connect = QPushButton("⚡  Connect Phone")
+        self.btn_connect.setProperty("class", "PrimaryButton")
+        self.btn_connect.setFixedHeight(44)
+        self.btn_connect.clicked.connect(self._start_connection)
+        conn_card.add_widget(self.btn_connect)
+
+        self.btn_abort = QPushButton("Disconnect Phone")
+        self.btn_abort.setEnabled(False)
+        self.btn_abort.clicked.connect(self._abort_operation)
+        conn_card.add_widget(self.btn_abort)
+
+        hint_lbl = QLabel(
+            "Instructions:\n"
+            "1. Power off device completely.\n"
+            "2. Click 'Connect Phone' above.\n"
+            "3. Plug USB cable into phone WITHOUT pressing any buttons."
+        )
+        hint_lbl.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px; line-height: 1.5;")
+        hint_lbl.setWordWrap(True)
+        conn_card.add_widget(hint_lbl)
+
+        left_col.addWidget(conn_card)
+
+        left_col.addStretch()
+
+        layout.addLayout(left_col, stretch=1)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(16)
+
+        self.hw_card = M3Card("Hardware Specifications")
+        self.row_cpu = InfoRow("CPU Type", "-")
+        self.row_hwcode = InfoRow("HW Code / Subcode", "-")
+        self.row_hwver = InfoRow("HW Version / SW Version", "-")
+        self.row_sec = InfoRow("Security Config", "-")
+        self.row_sla = InfoRow("SLA Status", "-")
+        self.row_protocol = InfoRow("Connection Protocol", "-")
+
+        self.hw_card.add_widget(self.row_cpu)
+        self.hw_card.add_widget(self.row_hwcode)
+        self.hw_card.add_widget(self.row_hwver)
+        self.hw_card.add_widget(self.row_sec)
+        self.hw_card.add_widget(self.row_sla)
+        self.hw_card.add_widget(self.row_protocol)
+        right_col.addWidget(self.hw_card)
+
+        self.storage_card = M3Card("Storage Configuration")
+        self.row_st_type = InfoRow("Storage Type", "-")
+        self.row_st_vendor = InfoRow("Vendor ID / Name", "-")
+        self.row_st_id = InfoRow("UFS ID", "-")
+        self.row_st_block = InfoRow("Block Size", "-")
+        self.row_st_cap = InfoRow("User Area Capacity", "-")
+        self.row_st_boot = InfoRow("Boot Partitions", "-")
+
+        self.storage_card.add_widget(self.row_st_type)
+        self.storage_card.add_widget(self.row_st_vendor)
+        self.storage_card.add_widget(self.row_st_id)
+        self.storage_card.add_widget(self.row_st_block)
+        self.storage_card.add_widget(self.row_st_cap)
+        self.storage_card.add_widget(self.row_st_boot)
+        right_col.addWidget(self.storage_card)
+        right_col.addStretch()
+
+        layout.addLayout(right_col, stretch=1)
+        return widget
+
+    def _build_firmware_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(14)
+
+        card_scatter = M3Card("Scatter-Loading Firmware")
+        s_layout = QHBoxLayout()
+        s_layout.setSpacing(10)
+
+        self.edit_scatter_path = QLineEdit()
+        self.edit_scatter_path.setReadOnly(True)
+        self.edit_scatter_path.setPlaceholderText("Select scatter file (*.txt) from extracted fastboot/stock firmware...")
+        s_layout.addWidget(self.edit_scatter_path, stretch=1)
+
+        self.btn_load_scatter = QPushButton("📂  Choose Scatter File (*.txt)")
+        self.btn_load_scatter.setProperty("class", "PrimaryButton")
+        self.btn_load_scatter.clicked.connect(self._choose_scatter_file)
+        s_layout.addWidget(self.btn_load_scatter)
+
+        self.btn_clear_scatter = QPushButton("Clear / Reset")
+        self.btn_clear_scatter.clicked.connect(self._clear_scatter)
+        s_layout.addWidget(self.btn_clear_scatter)
+
+        card_scatter.add_layout(s_layout)
+
+        meta_layout = QHBoxLayout()
+        meta_layout.setSpacing(20)
+        self.lbl_sc_plat = QLabel("Platform: -")
+        self.lbl_sc_proj = QLabel("Device: -")
+        self.lbl_sc_storage = QLabel("Storage: -")
+        self.lbl_sc_count = QLabel("Images Found: 0")
+
+        for lbl in (self.lbl_sc_plat, self.lbl_sc_proj, self.lbl_sc_storage, self.lbl_sc_count):
+            lbl.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px; font-weight: 600;")
+            meta_layout.addWidget(lbl)
+        meta_layout.addStretch()
+        card_scatter.add_layout(meta_layout)
+
+        layout.addWidget(card_scatter)
+
+        sc_ctrl_bar = QHBoxLayout()
+        sc_ctrl_bar.setSpacing(10)
+
+        self.edit_sc_search = QLineEdit()
+        self.edit_sc_search.setPlaceholderText("🔍  Search partition by name (e.g. boot, vbmeta, super)...")
+        self.edit_sc_search.textChanged.connect(self._filter_scatter_table)
+        sc_ctrl_bar.addWidget(self.edit_sc_search, stretch=2)
+
+        self.btn_sc_all = QPushButton("Select All")
+        self.btn_sc_all.clicked.connect(self._scatter_select_all)
+        sc_ctrl_bar.addWidget(self.btn_sc_all)
+
+        self.btn_sc_none = QPushButton("Clear Selection")
+        self.btn_sc_none.clicked.connect(self._scatter_select_none)
+        sc_ctrl_bar.addWidget(self.btn_sc_none)
+
+        sc_ctrl_bar.addStretch()
+        layout.addLayout(sc_ctrl_bar)
+
+        self.scatter_table = QTableWidget()
+        self.scatter_table.setColumnCount(5)
+        self.scatter_table.setHorizontalHeaderLabels(["", "Partition Name", "File Name", "File Size", "Status"])
+        self.scatter_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.scatter_table.setAlternatingRowColors(True)
+        self.scatter_table.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: #181B22;
+                alternate-background-color: #1F232C;
+                color: #F0F2F6;
+                gridline-color: #2D3340;
+                selection-background-color: rgba(229, 169, 60, 0.25);
+                selection-color: #E5A93C;
+            }}
+            QTableWidget::item {{
+                background-color: #181B22;
+                color: #F0F2F6;
+                padding: 6px 10px;
+                border-bottom: 1px solid rgba(54, 59, 72, 0.4);
+            }}
+            QTableWidget::item:alternate {{
+                background-color: #1F232C;
+                color: #F0F2F6;
+            }}
+            QTableWidget::item:selected {{
+                background-color: rgba(229, 169, 60, 0.25);
+                color: #E5A93C;
+            }}
+            QTableWidget::item:disabled {{
+                color: #717888;
+                background-color: #181B22;
+            }}
+            QTableWidget::indicator {{
+                width: 20px;
+                height: 20px;
+            }}
+            QTableWidget::indicator:checked {{
+                image: url("{_checked_icon}");
+            }}
+            QTableWidget::indicator:unchecked {{
+                image: url("{_unchecked_icon}");
+            }}
+        """)
+        self.scatter_table.verticalHeader().setVisible(False)
+        self.scatter_table.horizontalHeader().setStretchLastSection(True)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.scatter_table.setColumnWidth(0, 40)
+        self.scatter_table.setColumnWidth(1, 180)
+        self.scatter_table.setColumnWidth(2, 240)
+        self.scatter_table.setColumnWidth(3, 120)
+        layout.addWidget(self.scatter_table)
+
+        action_bar = QHBoxLayout()
+        action_bar.setSpacing(14)
+
+        self.lbl_fw_status = QLabel("Load a MediaTek scatter text file to begin.")
+        self.lbl_fw_status.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px;")
+        action_bar.addWidget(self.lbl_fw_status)
+        action_bar.addStretch()
+
+        self.lbl_active_slot = QLabel("Active slot: a")
+        self.lbl_active_slot.setToolTip("Currently detected active Android boot slot on device")
+        self.lbl_active_slot.setStyleSheet("""
+            QLabel {
+                color: #34D399;
+                font-weight: 700;
+                font-size: 13px;
+                padding: 4px 12px;
+                background: rgba(16, 185, 129, 0.12);
+                border: 1px solid rgba(16, 185, 129, 0.35);
+                border-radius: 6px;
+            }
+        """)
+        action_bar.addWidget(self.lbl_active_slot)
+
+        self.chk_flash_both_slots = QCheckBox("Flash both slots")
+        self.chk_flash_both_slots.setToolTip("Flashes selected images into both slot A and slot B simultaneously")
+        self.chk_flash_both_slots.setStyleSheet(f"""
+            QCheckBox {{
+                color: #F0F2F6;
+                font-weight: 600;
+                font-size: 13px;
+                spacing: 8px;
+            }}
+            QCheckBox:hover {{
+                color: #E5A93C;
+            }}
+        """)
+        self.chk_flash_both_slots.toggled.connect(self._on_flash_both_slots_toggled)
+        action_bar.addWidget(self.chk_flash_both_slots)
+
+        self.chk_invert_slot = QCheckBox("Invert slot")
+        self.chk_invert_slot.setToolTip("Switches target partition slots to slot _b (e.g. boot_a -> boot_b)")
+        self.chk_invert_slot.setStyleSheet(f"""
+            QCheckBox {{
+                color: #F0F2F6;
+                font-weight: 600;
+                font-size: 13px;
+                spacing: 8px;
+            }}
+            QCheckBox:hover {{
+                color: #E5A93C;
+            }}
+        """)
+        self.chk_invert_slot.toggled.connect(self._on_invert_slot_toggled)
+        action_bar.addWidget(self.chk_invert_slot)
+
+        self.btn_flash_firmware = QPushButton("⚡  Download / Flash Firmware")
+        self.btn_flash_firmware.setProperty("class", "PrimaryButton")
+        self.btn_flash_firmware.setMinimumWidth(220)
+        self.btn_flash_firmware.setFixedHeight(40)
+        self.btn_flash_firmware.setEnabled(False)
+        self.btn_flash_firmware.clicked.connect(self._start_firmware_flash)
+        action_bar.addWidget(self.btn_flash_firmware)
+
+        layout.addLayout(action_bar)
+        return widget
+
+    def _build_partitions_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+
+        self.part_table = PartitionTableWidget()
+        self.part_table.read_requested.connect(self._handle_read_partitions)
+        self.part_table.write_requested.connect(self._handle_write_partition)
+        self.part_table.erase_requested.connect(self._handle_erase_partition)
+
+        layout.addWidget(self.part_table)
+        return widget
+
+    def _build_quick_tools_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
+
+        card_wipe = ActionCard(
+            "icon_trash.png",
+            "Format Userdata, Metadata & Cache (Factory Reset)",
+            "Completely wipes user storage, app data, cache, and encryption metadata to factory default. Fixes bootloops caused by dirty flashes.",
+            button_text="Wipe Data",
+            is_danger=True,
+            parent=self
+        )
+        card_wipe.clicked.connect(self._quick_format_userdata)
+        layout.addWidget(card_wipe)
+
+        card_unlock = ActionCard(
+            "icon_unlock.png",
+            "Unlock Bootloader (Instant)",
+            "Unlock your bootloader without Authorised Mi Account",
+            button_text="Unlock BL",
+            parent=self
+        )
+        card_unlock.clicked.connect(self._quick_unlock_bl)
+        layout.addWidget(card_unlock)
+
+        card_lock = ActionCard(
+            "icon_lock.png",
+            "Spoof Lock State",
+            "Flash bundled preloader & gold-kaeru.bin to both slots and wipe userdata/metadata to spoof locked state",
+            button_text="Spoof Lock",
+            is_danger=True,
+            parent=self
+        )
+        card_lock.clicked.connect(self._quick_lock_bl)
+        layout.addWidget(card_lock)
+
+        card_efs = ActionCard(
+            "icon_backup.png",
+            "Backup Critical Partitions",
+            "One-click backup of nvram, nvdata, nvcfg, protect1, protect2, proinfo, persist, persistbak, sec1, seccfg, efuse, otp, devinfo, and countrycode.",
+            button_text="Backup Partitions",
+            parent=self
+        )
+        card_efs.clicked.connect(self._quick_backup_efs)
+        layout.addWidget(card_efs)
+
+        card_gpt = ActionCard(
+            "icon_gpt.png",
+            "Export Partition Layout (GPT Table)",
+            "Save the complete 128-partition table layout as a readable JSON or CSV file for reference.",
+            button_text="Export GPT",
+            parent=self
+        )
+        card_gpt.clicked.connect(self._quick_export_gpt)
+        layout.addWidget(card_gpt)
+
+        layout.addStretch()
+        return widget
+
+    def _build_logs_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        tb = QHBoxLayout()
+        tb.setSpacing(8)
+
+        lbl = QLabel("Live Console & Transfer Output")
+        lbl.setStyleSheet(f"font-weight: 600; color: {M3_PALETTE['text_secondary']};")
+        tb.addWidget(lbl)
+        tb.addStretch()
+
+        btn_copy = QPushButton("Copy Logs")
+        btn_copy.clicked.connect(self._copy_logs)
+        tb.addWidget(btn_copy)
+
+        btn_save = QPushButton("Save to File...")
+        btn_save.clicked.connect(self._save_logs_to_file)
+        tb.addWidget(btn_save)
+
+        btn_clear = QPushButton("Clear Console")
+        btn_clear.clicked.connect(self._clear_logs)
+        tb.addWidget(btn_clear)
+
+        layout.addLayout(tb)
+
+        self.log_terminal = LogTerminal()
+        layout.addWidget(self.log_terminal)
+        return widget
+
+
+    def _update_connection_ui(self, is_connected: bool, chip_name: str = "Dimensity 6080"):
+        if is_connected:
+            self.btn_connect.setEnabled(False)
+            self.btn_connect.setText("⚡  Device Connected")
+            self.btn_abort.setEnabled(True)
+            self.app_sub.setText(f"Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo ({chip_name})")
+            self.status_badge.set_connected("CONNECTED")
+            active_slot = getattr(self.engine.device_info, "active_slot", "a")
+            self.lbl_active_slot.setText(f"Active slot: {active_slot}")
+            if self.scatter_info and len(self.scatter_info.downloadable_partitions) > 0:
+                self.btn_flash_firmware.setEnabled(True)
+        else:
+            self.btn_connect.setEnabled(True)
+            self.btn_connect.setText("⚡  Connect Phone")
+            self.btn_abort.setEnabled(False)
+            self.app_sub.setText("Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo")
+            self.status_badge.set_idle("IDLE")
+            self.lbl_active_slot.setText("Active slot: a")
+            self.btn_flash_firmware.setEnabled(False)
+
+    def _start_connection(self):
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+        self.status_badge.set_busy("CONNECTING...")
+        self.status_label.setText("Waiting for Preloader USB VCOM... Plug USB now")
+        self.progress_bar.setValue(0)
+
+        self.worker = WorkerThread("connect", self.engine)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _abort_operation(self):
+        if self.worker and self.worker.isRunning():
+            self.status_label.setText("Aborting operation...")
+            self.btn_abort.setEnabled(False)
+            self.engine.cancel()
+            if not self.worker.wait(1000):
+                self.worker.terminate()
+                self.worker.wait(200)
+            self._update_connection_ui(False)
+            self.status_label.setText("Operation aborted by user.")
+            self.progress_bar.setValue(0)
+            self._on_log("warning", "Operation cancelled cleanly.")
+        elif self.engine.is_connected:
+            self.engine.disconnect()
+            self._update_connection_ui(False)
+            self.status_label.setText("Device disconnected.")
+            self.row_cpu.set_value("-")
+            self.row_hwcode.set_value("-")
+            self.row_hwver.set_value("-")
+            self.row_sec.set_value("-")
+            self.row_sla.set_value("-")
+            self.row_protocol.set_value("-")
+            self.row_st_type.set_value("-")
+            self.row_st_vendor.set_value("-")
+            self.row_st_id.set_value("-")
+            self.row_st_block.set_value("-")
+            self.row_st_cap.set_value("-")
+            self.row_st_boot.set_value("-")
+            self._on_log("info", "Device disconnected by user.")
+
+    def _choose_scatter_file(self):
+        filepath, _ = QFileDialog.getOpenFileName(
+            self, "Select MediaTek Scatter File (*.txt)",
+            "", "MediaTek Scatter Files (*.txt);;Text Files (*.txt)"
+        )
+        if not filepath:
+            return
+
+        if not filepath.lower().endswith(".txt"):
+            QMessageBox.critical(self, "Invalid File", "Scatter file must be in .txt format!")
+            return
+
+        self._load_scatter_path(filepath)
+
+    def _load_scatter_path(self, filepath: str):
+        info = parse_scatter_file(filepath)
+        if not info or not info.partitions:
+            QMessageBox.warning(self, "Parse Error", "Failed to parse scatter file or no partitions found.")
+            return
+
+        plat = (info.platform or "").strip().upper()
+        proj = (info.project or "").strip().lower()
+        if (plat and plat != "MT6833") or (proj and "gold" not in proj and "iron" not in proj):
+            QMessageBox.warning(
+                self,
+                "Unsupported Scatter File",
+                f"This scatter file is for Platform '{info.platform}' / Device '{info.project}'.\n\n"
+                "GOLD FLASH TOOL only supports Xiaomi gold / iron (MT6833)."
+            )
+            self._on_log("error", f"Rejected scatter file for unsupported target: platform={info.platform}, project={info.project}")
+            return
+
+        self.scatter_info = info
+        self.edit_scatter_path.setText(filepath)
+        self.lbl_sc_plat.setText(f"Platform: {info.platform}")
+        self.lbl_sc_proj.setText(f"Device: {info.project}")
+        self.lbl_sc_storage.setText(f"Storage: {info.storage}")
+
+        downloadable = info.downloadable_partitions
+        self.lbl_sc_count.setText(f"Images Found: {len(downloadable)} / {len(info.partitions)}")
+
+        self.scatter_table.setRowCount(len(info.partitions))
+        scatter_map: Dict[str, str] = {}
+
+        for row, sp in enumerate(info.partitions):
+            chk_item = QTableWidgetItem()
+            chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            if sp.file_exists:
+                chk_item.setCheckState(Qt.Checked)
+                scatter_map[sp.name.lower()] = sp.file_path
+            else:
+                chk_item.setCheckState(Qt.Unchecked)
+            self.scatter_table.setItem(row, 0, chk_item)
+
+            item_name = QTableWidgetItem(sp.name)
+            item_name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self.scatter_table.setItem(row, 1, item_name)
+
+            item_file = QTableWidgetItem(sp.file_name)
+            item_file.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self.scatter_table.setItem(row, 2, item_file)
+
+            item_size = QTableWidgetItem(sp.human_size)
+            item_size.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self.scatter_table.setItem(row, 3, item_size)
+
+            if sp.file_exists:
+                item_st = QTableWidgetItem("● Loaded")
+                item_st.setForeground(QColor("#34D399"))
+            elif sp.file_name.upper() == "NONE":
+                item_st = QTableWidgetItem("○ Skipped")
+                item_st.setForeground(QColor("#6C7282"))
+            else:
+                item_st = QTableWidgetItem("⚠️ Missing Image")
+                item_st.setForeground(QColor("#FBBF24"))
+            item_st.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self.scatter_table.setItem(row, 4, item_st)
+
+        self._update_scatter_table_slots()
+
+        self.part_table.apply_scatter_mapping(scatter_map)
+        self.btn_flash_firmware.setEnabled(len(downloadable) > 0)
+        self.lbl_fw_status.setText(f"Scatter loaded: {len(downloadable)} partition(s) ready for flashing.")
+        self._on_log("success", f"Loaded scatter file: {os.path.basename(filepath)} with {len(downloadable)} valid firmware image(s).")
+
+    def _filter_scatter_table(self, query: str):
+        query = query.strip().lower()
+        for row in range(self.scatter_table.rowCount()):
+            name_item = self.scatter_table.item(row, 1)
+            file_item = self.scatter_table.item(row, 2)
+            show = True
+            if query:
+                name_match = bool(name_item and query in name_item.text().lower())
+                file_match = bool(file_item and query in file_item.text().lower())
+                show = name_match or file_match
+            self.scatter_table.setRowHidden(row, not show)
+
+    def _scatter_select_all(self):
+        if not self.scatter_info:
+            return
+        for row, sp in enumerate(self.scatter_info.partitions):
+            chk_item = self.scatter_table.item(row, 0)
+            if chk_item and sp.file_exists:
+                chk_item.setCheckState(Qt.Checked)
+
+    def _scatter_select_none(self):
+        for row in range(self.scatter_table.rowCount()):
+            chk_item = self.scatter_table.item(row, 0)
+            if chk_item:
+                chk_item.setCheckState(Qt.Unchecked)
+
+    def _on_flash_both_slots_toggled(self, checked: bool):
+        if checked and self.chk_invert_slot.isChecked():
+            self.chk_invert_slot.blockSignals(True)
+            self.chk_invert_slot.setChecked(False)
+            self.chk_invert_slot.blockSignals(False)
+        self._update_scatter_table_slots()
+
+    def _on_invert_slot_toggled(self, checked: bool):
+        if checked and self.chk_flash_both_slots.isChecked():
+            self.chk_flash_both_slots.blockSignals(True)
+            self.chk_flash_both_slots.setChecked(False)
+            self.chk_flash_both_slots.blockSignals(False)
+        self._update_scatter_table_slots()
+
+    def _update_scatter_table_slots(self):
+        if not self.scatter_info:
+            return
+
+        flash_both = self.chk_flash_both_slots.isChecked()
+        invert_slot = self.chk_invert_slot.isChecked()
+
+        base_images = {}
+        for sp in self.scatter_info.partitions:
+            p_name = sp.name.lower()
+            if sp.file_exists:
+                if p_name.endswith("_a"):
+                    base_images[p_name[:-2]] = sp
+                elif p_name in ["preloader", "preloader_a"]:
+                    base_images["preloader"] = sp
+
+        downloadable_count = 0
+
+        for row, sp in enumerate(self.scatter_info.partitions):
+            p_name = sp.name.lower()
+            chk_item = self.scatter_table.item(row, 0)
+            file_item = self.scatter_table.item(row, 2)
+            size_item = self.scatter_table.item(row, 3)
+            stat_item = self.scatter_table.item(row, 4)
+            if not chk_item or not file_item or not size_item or not stat_item:
+                continue
+
+            is_slot_a = p_name.endswith("_a") or p_name == "preloader_a"
+            is_slot_b = p_name.endswith("_b") or p_name == "preloader_b"
+            base_name = p_name[:-2] if (p_name.endswith("_a") or p_name.endswith("_b")) else p_name
+            if p_name in ["preloader_a", "preloader_b"]:
+                base_name = "preloader"
+
+            if is_slot_b and base_name in base_images:
+                source_sp = base_images[base_name]
+                if flash_both:
+                    chk_item.setCheckState(Qt.Checked)
+                    file_item.setText(source_sp.file_name)
+                    size_item.setText(source_sp.human_size)
+                    stat_item.setText("● Loaded (Slot B)")
+                    stat_item.setForeground(QColor("#34D399"))
+                    downloadable_count += 1
+                elif invert_slot:
+                    chk_item.setCheckState(Qt.Checked)
+                    file_item.setText(source_sp.file_name)
+                    size_item.setText(source_sp.human_size)
+                    stat_item.setText("● Loaded (Slot B)")
+                    stat_item.setForeground(QColor("#34D399"))
+                    downloadable_count += 1
+                else:
+                    chk_item.setCheckState(Qt.Unchecked)
+                    file_item.setText("NONE" if sp.file_name.upper() == "NONE" else sp.file_name)
+                    size_item.setText("0 B" if sp.file_name.upper() == "NONE" else sp.human_size)
+                    stat_item.setText("○ Skipped")
+                    stat_item.setForeground(QColor("#6C7282"))
+
+            elif is_slot_a and base_name in base_images:
+                source_sp = base_images[base_name]
+                if invert_slot:
+                    chk_item.setCheckState(Qt.Unchecked)
+                    file_item.setText("NONE")
+                    size_item.setText("0 B")
+                    stat_item.setText("○ Skipped (Inverted)")
+                    stat_item.setForeground(QColor("#6C7282"))
+                else:
+                    chk_item.setCheckState(Qt.Checked)
+                    file_item.setText(source_sp.file_name)
+                    size_item.setText(source_sp.human_size)
+                    stat_item.setText("● Loaded")
+                    stat_item.setForeground(QColor("#34D399"))
+                    downloadable_count += 1
+
+            else:
+                if sp.file_exists:
+                    chk_item.setCheckState(Qt.Checked)
+                    downloadable_count += 1
+
+        self.btn_flash_firmware.setEnabled(downloadable_count > 0)
+        self.lbl_sc_count.setText(f"Images Found: {downloadable_count} / {len(self.scatter_info.partitions)}")
+        self.lbl_fw_status.setText(f"Scatter loaded: {downloadable_count} partition(s) ready for flashing.")
+
+    def _clear_scatter(self):
+        self.scatter_info = None
+        self.edit_scatter_path.clear()
+        self.scatter_table.setRowCount(0)
+        self.chk_flash_both_slots.blockSignals(True)
+        self.chk_flash_both_slots.setChecked(False)
+        self.chk_flash_both_slots.blockSignals(False)
+        self.chk_invert_slot.blockSignals(True)
+        self.chk_invert_slot.setChecked(False)
+        self.chk_invert_slot.blockSignals(False)
+        self.lbl_sc_plat.setText("Platform: -")
+        self.lbl_sc_proj.setText("Device: -")
+        self.lbl_sc_storage.setText("Storage: -")
+        self.lbl_sc_count.setText("Images Found: 0")
+        self.btn_flash_firmware.setEnabled(False)
+        self.lbl_fw_status.setText("Scatter unloaded. All partition ticks cleared.")
+        self.part_table.reset_scatter_mapping()
+
+    def _start_firmware_flash(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone in Preloader mode first before flashing firmware.")
+            return
+
+        if not self.scatter_info:
+            QMessageBox.warning(self, "No Scatter", "Please load a valid scatter text file first.")
+            return
+
+        flash_list = []
+        for row in range(self.scatter_table.rowCount()):
+            chk_item = self.scatter_table.item(row, 0)
+            if chk_item and chk_item.checkState() == Qt.Checked:
+                sp = self.scatter_info.partitions[row]
+                p_name = sp.name
+                file_item = self.scatter_table.item(row, 2)
+                f_name = file_item.text().strip() if file_item else sp.file_name
+
+                f_path = sp.file_path
+                if not f_path or not os.path.exists(f_path):
+                    cand = os.path.join(self.scatter_info.directory, f_name)
+                    if os.path.exists(cand):
+                        f_path = cand
+
+                if not f_path or not os.path.exists(f_path):
+                    base_name = p_name[:-2] if (p_name.endswith("_a") or p_name.endswith("_b")) else p_name
+                    if p_name in ["preloader_a", "preloader_b"]:
+                        base_name = "preloader"
+                    for ext in [".img", ".bin"]:
+                        cand = os.path.join(self.scatter_info.directory, f"{base_name}{ext}")
+                        if os.path.exists(cand):
+                            f_path = cand
+                            break
+
+                if not f_path or not os.path.exists(f_path):
+                    QMessageBox.warning(self, "Missing Image", f"Cannot flash [{p_name}]: image file [{f_name}] is missing!")
+                    return
+
+                flash_list.append({"part_name": p_name, "file_path": f_path})
+
+        if not flash_list:
+            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            return
+
+        crit_selected = [p["part_name"] for p in flash_list if p["part_name"].lower() in CRITICAL_PARTITIONS]
+        if crit_selected:
+            crit_str = ", ".join(crit_selected)
+            reply1 = QMessageBox.warning(
+                self, "⚠️ Warning: Critical Partitions Selected",
+                f"You have selected critical partitions for flashing:\n\n[{crit_str}]\n\n"
+                f"Total partitions selected to flash: {len(flash_list)}\n\n"
+                f"Flashing critical partitions may cause loss of IMEI, baseband, or device boot failure.\n\n"
+                f"Are you sure you want to proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply1 != QMessageBox.Yes:
+                return
+
+            reply2 = QMessageBox.critical(
+                self, "⚠️ FINAL CONFIRMATION: Flash Firmware",
+                f"FINAL CONFIRMATION:\n\n"
+                f"Please confirm AGAIN that you want to flash {len(flash_list)} partition(s), including:\n[{crit_str}].\n\n"
+                f"This action CANNOT be undone! Proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply2 != QMessageBox.Yes:
+                return
+        else:
+            names_str = ", ".join([p["part_name"] for p in flash_list[:6]])
+            if len(flash_list) > 6:
+                names_str += f" and {len(flash_list) - 6} more..."
+
+            reply = QMessageBox.question(
+                self, "Confirm Firmware Flash",
+                f"Are you sure you want to flash {len(flash_list)} partition(s) to the connected device?\n\n"
+                f"Partitions: {names_str}",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply != QMessageBox.Yes:
+                return
+
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+        self.btn_flash_firmware.setEnabled(False)
+        self.status_label.setText(f"Flashing firmware ({len(flash_list)} partitions)...")
+        self.progress_bar.setValue(0)
+
+        self.worker = WorkerThread("flash_firmware", self.engine, partitions=flash_list)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _handle_read_partitions(self, partitions: List[PartitionInfo]):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first before reading partitions.")
+            return
+
+        if not partitions:
+            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            return
+
+        out_dir = QFileDialog.getExistingDirectory(self, "Select Output Directory to Save Partitions")
+        if not out_dir:
+            return
+
+        self.status_label.setText(f"Reading {len(partitions)} partition(s)...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("read_partitions", self.engine, partitions=partitions, out_dir=out_dir)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _handle_write_partition(self, payload):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first before flashing.")
+            return
+
+        if not payload:
+            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            return
+
+        tasks = []
+        if isinstance(payload, list) and len(payload) > 0 and isinstance(payload[0], dict):
+            tasks = payload
+        else:
+            partitions = payload if isinstance(payload, list) else [payload]
+            part_names = [p.name for p in partitions]
+            names_str = ", ".join(part_names)
+            title = f"Select Image File for [{names_str}]"
+            filepath, _ = QFileDialog.getOpenFileName(
+                self, title,
+                "", "Image Files (*.img *.bin);;All Files (*)"
+            )
+            if not filepath:
+                return
+            for p in partitions:
+                tasks.append({"partition": p, "part_name": p.name, "file_path": filepath})
+                if hasattr(self, "part_table"):
+                    self.part_table.set_partition_image(p.name, filepath)
+
+        crit_tasks = [t for t in tasks if t["part_name"].lower() in CRITICAL_PARTITIONS]
+        if crit_tasks:
+            crit_names = ", ".join([t["part_name"] for t in crit_tasks])
+            reply1 = QMessageBox.warning(
+                self, "⚠️ Warning: Critical Partition",
+                f"You have selected critical system partition(s):\n[{crit_names}]\n\n"
+                f"Modifying these partitions may risk permanent IMEI loss, baseband failure, or bootloops.\n\n"
+                f"Are you sure you want to proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply1 != QMessageBox.Yes:
+                return
+
+            reply2 = QMessageBox.critical(
+                self, "⚠️ FINAL CONFIRMATION: Flash Critical Partition",
+                f"FINAL CONFIRMATION:\n\n"
+                f"Please confirm AGAIN that you want to flash [{crit_names}].\n\n"
+                f"This action CANNOT be undone! Proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply2 != QMessageBox.Yes:
+                return
+        else:
+            if len(tasks) == 1:
+                t = tasks[0]
+                confirm_msg = (
+                    f"Are you sure you want to flash [{os.path.basename(t['file_path'])}] into partition [{t['part_name']}]?"
+                )
+            else:
+                items_str = "\n".join([f"• [{t['part_name']}]: {os.path.basename(t['file_path'])}" for t in tasks])
+                confirm_msg = (
+                    f"Are you sure you want to flash the following {len(tasks)} partition(s)?\n\n"
+                    f"{items_str}"
+                )
+            reply = QMessageBox.question(
+                self, "Confirm Flash Write",
+                confirm_msg,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply != QMessageBox.Yes:
+                return
+
+        names_str = ", ".join([t["part_name"] for t in tasks])
+        self.status_label.setText(f"Flashing [{names_str}]...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("write_partition", self.engine, tasks=tasks)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _handle_erase_partition(self, partitions):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            return
+
+        if not isinstance(partitions, list):
+            partitions = [partitions]
+
+        if not partitions:
+            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            return
+
+        part_names = [p.name for p in partitions]
+        names_str = ", ".join(part_names)
+
+        is_critical = any(p.name.lower() in CRITICAL_PARTITIONS for p in partitions)
+        crit_names = ", ".join([p.name for p in partitions if p.name.lower() in CRITICAL_PARTITIONS])
+        if is_critical:
+            reply1 = QMessageBox.warning(
+                self, "⚠️ Warning: Critical Partition Erase",
+                f"You are attempting to ERASE critical system partition(s):\n[{crit_names}]!\n\n"
+                f"Erasing these partitions may permanently destroy your IMEI, baseband calibration, or hard brick your phone.\n\n"
+                f"Are you sure you want to proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply1 != QMessageBox.Yes:
+                return
+
+            reply2 = QMessageBox.critical(
+                self, "⚠️ FINAL CONFIRMATION: Critical Partition Erase",
+                f"FINAL WARNING:\n\n"
+                f"Confirm AGAIN: Are you 100% SURE you want to permanently ERASE [{crit_names}]?\n\n"
+                f"This CANNOT be recovered without an existing backup! Proceed?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply2 != QMessageBox.Yes:
+                return
+        else:
+            if len(partitions) == 1:
+                confirm_msg = (
+                    f"Are you ABSOLUTELY sure you want to format/erase partition [{part_names[0]}]?\n\n"
+                    f"This will permanently erase all data in this partition!"
+                )
+            else:
+                confirm_msg = (
+                    f"Are you ABSOLUTELY sure you want to format/erase all {len(partitions)} partition(s):\n"
+                    f"[{names_str}]?\n\n"
+                    f"This will permanently erase all data in these partitions!"
+                )
+            reply = QMessageBox.critical(
+                self, "⚠️ Danger: Erase Partition",
+                confirm_msg,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            if reply != QMessageBox.Yes:
+                return
+
+        self.status_label.setText(f"Erasing [{names_str}]...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("erase_partition", self.engine, part_names=part_names)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _quick_format_userdata(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            return
+
+        reply1 = QMessageBox.warning(
+            self, "Confirm Factory Reset",
+            "WARNING: This will format userdata, metadata, and cache partitions.\n\n"
+            "All personal data, installed apps, and device settings will be wiped.\n\n"
+            "Do you want to proceed?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply1 != QMessageBox.Yes:
+            return
+
+        reply2 = QMessageBox.critical(
+            self, "⚠️ FINAL CONFIRMATION: Factory Reset",
+            "FINAL WARNING:\n\n"
+            "Confirm AGAIN: Are you 100% SURE you want to format user data?\n"
+            "This operation CANNOT be undone!\n\n"
+            "Proceed with Factory Reset?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply2 != QMessageBox.Yes:
+            return
+
+        self.status_label.setText("Formatting userdata, metadata & cache (Factory Reset)...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("format_userdata", self.engine)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _quick_unlock_bl(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(
+                self, "Not Connected",
+                "Please connect phone in Preloader/DA mode (Device Connection tab) first.\n"
+                "Instant Unlock flashes preloader & patched lk to both slots and wipes userdata/metadata."
+            )
+            return
+
+        reply = QMessageBox.warning(
+            self, "Unlock Bootloader (Instant)",
+            "This process will erase your data completely !\n"
+            "Please backup your data beforehand and then click on OK",
+            QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel
+        )
+        if reply != QMessageBox.Ok:
+            return
+
+        self.status_label.setText("Unlocking bootloader (Instant)...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("unlock_bl", self.engine)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _quick_lock_bl(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(
+                self, "Not Connected",
+                "Please connect phone in Preloader/DA mode (Device Connection tab) first.\n"
+                "Spoof Lock State flashes preloader & gold-kaeru.bin to both slots and wipes userdata/metadata."
+            )
+            return
+
+        reply = QMessageBox.warning(
+            self, "Spoof Lock State",
+            "This will flash the bundled preloader and gold-kaeru.bin to both slots (a/b) "
+            "and wipe userdata & metadata.\n\n"
+            "All your data will be permanently erased (ensure stock firmware is installed). Proceed with Spoof Lock State?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        self.status_label.setText("Spoofing Lock State...")
+        self.progress_bar.setValue(0)
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+
+        self.worker = WorkerThread("lock_bl", self.engine)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def _quick_backup_efs(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            return
+
+        out_dir = QFileDialog.getExistingDirectory(self, "Select Directory to Store Critical Partitions Backup")
+        if not out_dir:
+            return
+
+        efs_names = [
+            "nvram", "nvdata", "nvcfg", "protect1", "protect2",
+            "proinfo", "persist", "persistbak", "sec1", "seccfg",
+            "efuse", "otp", "devinfo", "countrycode",
+        ]
+        parts_to_backup = [p for p in self.engine.device_info.partitions if p.name.lower() in efs_names]
+        if not parts_to_backup:
+            QMessageBox.warning(self, "Error", "No critical partitions found.")
+            return
+
+        self._handle_read_partitions(parts_to_backup)
+
+    def _quick_export_gpt(self):
+        if not self.engine.device_info.partitions:
+            QMessageBox.warning(self, "No GPT Loaded", "Connect phone and read GPT table first.")
+            return
+
+        out_path, _ = QFileDialog.getSaveFileName(self, "Save GPT Partition Table", "partitions_gold.json", "JSON (*.json);;Text (*.txt)")
+        if not out_path:
+            return
+
+        try:
+            data = [
+                {
+                    "index": p.index,
+                    "name": p.name,
+                    "start_sector": p.start_sector,
+                    "offset_hex": f"0x{p.offset_bytes:x}",
+                    "size_bytes": p.size_bytes,
+                    "human_size": p.human_size,
+                    "unique_guid": p.unique_guid
+                }
+                for p in self.engine.device_info.partitions
+            ]
+            with open(out_path, "w") as f:
+                json.dump(data, f, indent=2)
+            self._on_log("success", f"GPT Partition Table exported to: {out_path}")
+            QMessageBox.information(self, "Exported", f"Successfully exported GPT layout to:\n{out_path}")
+        except Exception as e:
+            QMessageBox.warning(self, "Export Failed", f"Error exporting GPT: {e}")
+
+    @Slot(str, str)
+    def _on_log(self, level: str, msg: str):
+        self.log_terminal.append_log(level, msg)
+
+    @Slot(int, int, str)
+    def _on_progress(self, current: int, total: int, msg: str):
+        if total > 0:
+            val = min(100, int((current / total) * 100))
+            self.progress_bar.setValue(val)
+        if msg:
+            self.status_label.setText(msg)
+
+    @Slot(bool, str, object)
+    def _on_worker_finished(self, success: bool, task_type: str, data: object):
+        self._update_connection_ui(self.engine.is_connected)
+        self.progress_bar.setValue(100 if success else 0)
+
+        if task_type == "connect":
+            if success:
+                info: DeviceInfo = data
+                self._update_connection_ui(True, info.cpu)
+                self.status_label.setText(f"Device Connected • {len(info.partitions)} GPT Partitions Loaded")
+
+                self.row_cpu.set_value(info.cpu)
+                self.row_hwcode.set_value(f"{info.hw_code} / {info.hw_sub_code}")
+                self.row_hwver.set_value(f"{info.hw_ver} / {info.sw_ver}")
+                self.row_sec.set_value(f"SBC: {info.sbc_enabled} | SLA: {info.sla_enabled} | DAA: {info.daa_enabled}")
+                self.row_sla.set_value("BYPASSED (Remote Policy Signature)")
+                self.row_protocol.set_value(info.connection_mode)
+
+                self.row_st_type.set_value(info.storage.storage_type)
+                self.row_st_vendor.set_value(info.storage.vendor_name)
+                self.row_st_id.set_value(info.storage.ufs_id)
+                self.row_st_block.set_value(f"{info.storage.block_size} bytes (0x{info.storage.block_size:x})")
+                self.row_st_cap.set_value(info.storage.userarea_size)
+                self.row_st_boot.set_value(info.storage.lk_boot)
+
+                self.part_table.load_partitions(info.partitions)
+
+                if self.scatter_info:
+                    scatter_map = {sp.name.lower(): sp.file_path for sp in self.scatter_info.downloadable_partitions}
+                    self.part_table.apply_scatter_mapping(scatter_map)
+
+                self.tabs.setCurrentIndex(2)
+            else:
+                self._update_connection_ui(False)
+                self.status_label.setText("Connection failed. Check USB and try again.")
+
+        elif task_type == "flash_firmware":
+            if success:
+                self.status_label.setText("Firmware Flashed Successfully!")
+                QMessageBox.information(self, "Flash Complete", f"Successfully flashed all {data} partitions from scatter!")
+            else:
+                self.status_label.setText("Firmware flash failed or aborted.")
+                QMessageBox.critical(self, "Flash Error", "Firmware flash encountered an error. Check Live Console for details.")
+
+        elif task_type == "format_userdata":
+            if success:
+                self.status_label.setText("Factory Reset Completed Successfully!")
+                QMessageBox.information(self, "Factory Reset", "Userdata, metadata, and cache partitions have been formatted successfully.")
+            else:
+                self.status_label.setText("Factory Reset Failed.")
+                QMessageBox.warning(self, "Format Failed", "Could not format userdata partitions. Check Live Console for details.")
+
+        elif task_type == "unlock_bl":
+            if success:
+                self.status_label.setText("Bootloader Unlocked Successfully!")
+                QMessageBox.information(
+                    self, "Bootloader Unlocked",
+                    "Bootloader has been UNLOCKED in DA mode!\n"
+                    "(Preloader & unlocked LK flashed to both slots, dm-verity warning patched, userdata & metadata wiped — no Fastboot steps required.)"
+                )
+            else:
+                self.status_label.setText("Bootloader Unlock Failed.")
+                QMessageBox.warning(self, "Unlock Failed", "Bootloader unlock failed. See Live Console for details.")
+
+        elif task_type == "lock_bl":
+            if success:
+                self.status_label.setText("Spoof Lock State Completed!")
+                QMessageBox.information(
+                    self, "Spoof Lock State Complete",
+                    "Preloader and gold-kaeru.bin have been flashed to both slots and userdata/metadata wiped."
+                )
+            else:
+                self.status_label.setText("Spoof Lock State Failed.")
+                QMessageBox.warning(self, "Spoof Lock State Failed", "Spoof Lock State failed. See Live Console for details.")
+
+        elif task_type == "write_partition":
+            if success:
+                self.status_label.setText(f"Successfully flashed [{data}]!")
+                QMessageBox.information(self, "Flash Success", f"Partition(s) [{data}] flashed successfully!")
+            else:
+                self.status_label.setText(f"Flashing [{data}] failed or aborted.")
+                QMessageBox.critical(self, "Flash Error", f"Failed to flash [{data}]. Check Live Console for details.")
+
+        elif task_type == "erase_partition":
+            if success:
+                self.status_label.setText(f"Successfully erased [{data}]!")
+                QMessageBox.information(self, "Erase Success", f"Partition(s) [{data}] erased successfully!")
+            else:
+                self.status_label.setText(f"Erasing [{data}] failed or aborted.")
+                QMessageBox.critical(self, "Erase Error", f"Failed to erase [{data}]. Check Live Console for details.")
+
+        elif task_type == "read_partitions":
+            if success:
+                self.status_label.setText(f"Partitions read successfully to: {data}")
+                QMessageBox.information(self, "Read Success", f"Partitions dumped successfully to:\n{data}")
+            else:
+                self.status_label.setText("Reading partitions failed or aborted.")
+                QMessageBox.critical(self, "Read Error", "Failed to dump partitions. Check Live Console for details.")
+
+
+    def _copy_logs(self):
+        text = self.log_terminal.toPlainText()
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(text)
+        self.status_label.setText("Logs copied to clipboard!")
+
+    def _save_logs_to_file(self):
+        filepath, _ = QFileDialog.getSaveFileName(self, "Save Logs", "gold_flash_tool.log", "Log Files (*.log *.txt)")
+        if filepath:
+            with open(filepath, "w") as f:
+                f.write(self.log_terminal.toPlainText())
+            self.status_label.setText(f"Logs saved to {filepath}")
+
+    def _clear_logs(self):
+        self.log_terminal.clear()

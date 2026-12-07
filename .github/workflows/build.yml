@@ -1,0 +1,177 @@
+name: Build and Release Gold Flash Tool
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build Linux AppImage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 squashfs-tools curl
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Verify Python compilation
+        run: python -m compileall -q app.py core ui mtkclient
+
+      - name: Build binary with PyInstaller
+        run: pyinstaller packaging/gold_flash_tool.spec --distpath dist --workpath build -y
+
+      - name: Set up appimagetool
+        run: |
+          curl -fsSL -o /tmp/appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          cd /tmp
+          ./appimagetool.AppImage --appimage-extract >/dev/null
+          rm -rf /tmp/appimagetool-extracted
+          mv /tmp/squashfs-root /tmp/appimagetool-extracted
+          rm -f /tmp/appimagetool.AppImage
+
+      - name: Package AppImage
+        run: bash packaging/build_linux_appimage.sh
+
+      - name: Smoke-test Linux AppImage
+        run: |
+          ./dist/GoldFlashTool-x86_64.AppImage --appimage-extract >/dev/null
+          set +e
+          QT_QPA_PLATFORM=offscreen timeout 4s ./squashfs-root/AppRun
+          rc=$?
+          set -e
+          rm -rf squashfs-root
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          ls -lh dist/GoldFlashTool-x86_64.AppImage
+
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GoldFlashTool-Linux-AppImage
+          path: dist/GoldFlashTool-x86_64.AppImage
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Executable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Verify Python compilation
+        run: python -m compileall -q app.py core ui mtkclient
+
+      - name: Build Windows executable with PyInstaller
+        run: pyinstaller packaging\gold_flash_tool_windows.spec --distpath dist --workpath build -y
+
+      - name: Smoke-test Windows executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\GoldFlashTool.exe")) {
+            Write-Error "dist\GoldFlashTool.exe not found"
+            exit 1
+          }
+          $item = Get-Item "dist\GoldFlashTool.exe"
+          Write-Host "Built $($item.Name) ($($item.Length) bytes)"
+          $proc = Start-Process -FilePath "dist\GoldFlashTool.exe" -PassThru
+          Start-Sleep -Seconds 4
+          if (-not $proc.HasExited) {
+            Stop-Process -Id $proc.Id -Force
+          } elseif ($proc.ExitCode -ne 0) {
+            exit $proc.ExitCode
+          }
+
+      - name: Upload Windows executable artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GoldFlashTool-Windows-EXE
+          path: dist/GoldFlashTool.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux AppImage artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: GoldFlashTool-Linux-AppImage
+          path: release-assets
+
+      - name: Download Windows executable artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: GoldFlashTool-Windows-EXE
+          path: release-assets
+
+      - name: Verify downloaded release assets
+        run: ls -lh release-assets/
+
+      - name: Clear old releases and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in $(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName -q '.[].tagName'); do
+            echo "Deleting old release: $tag"
+            gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done
+          for tag in $(gh api "repos/${{ github.repository }}/git/refs/tags" --paginate -q '.[].ref' 2>/dev/null | sed 's|refs/tags/||'); do
+            if [ -n "$tag" ]; then
+              echo "Deleting old tag: $tag"
+              gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$tag" || true
+            fi
+          done
+
+      - name: Publish new release
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Gold Flash Tool v1.0.${{ github.run_number }}
+          files: release-assets/*
+          make_latest: true
+          generate_release_notes: true
