@@ -5,4 +5,4 @@
 
 [ukriu](https://github.com/ukriu) for the ui development
 
-[bkler](https://github.com/bkerler) (for mtkclient) ours is a modified kang of it
+[bkerler](https://github.com/bkerler) (for mtkclient) ours is a modified kang of it
