@@ -1,3 +1,5 @@
+from html import escape
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QPlainTextEdit
@@ -166,16 +168,17 @@ class LogTerminal(QPlainTextEdit):
         self.setMaximumBlockCount(3000)
 
     def append_log(self, level: str, message: str):
-        color_map = {
-            "success": "#FFFFFF",
-            "info": "#D1D1D1",
-            "warning": "#E8E8E8",
-            "error": "#FFFFFF",
-            "debug": "#AAAAAA"
+        colors = {
+            "success": "#6EE7A0",
+            "info": "#8EC5FF",
+            "warning": "#FFD078",
+            "error": "#FF8F8F",
+            "debug": M3_PALETTE["text_tertiary"],
         }
-        color = color_map.get(level.lower(), "#DDDDDD")
-        prefix = level.upper()
-
-        html_msg = f'<span style="color: {M3_PALETTE["text_tertiary"]};">[{prefix}]</span> <span style="color: {color};">{message}</span>'
-        self.appendHtml(html_msg)
+        color = colors.get(level.lower(), M3_PALETTE["text_primary"])
+        prefix = escape(level.upper())
+        body = escape(message).replace("\n", "<br>")
+        self.appendHtml(
+            f'<span style="color: {color};"><b>[{prefix}]</b> {body}</span>'
+        )
         self.moveCursor(QTextCursor.End)
