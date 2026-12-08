@@ -20,6 +20,7 @@ from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartitio
 from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
 from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, monochrome_icon
+from ui.credits import CreditsPage
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
 
@@ -217,7 +218,7 @@ class MainWindow(QMainWindow):
         self.navigation.setSpacing(3)
         sidebar_layout.addWidget(self.navigation, stretch=1)
 
-        keys = QLabel("↑ ↓  Choose section\nTab  Move to controls\nCtrl+1–5  Switch section")
+        keys = QLabel("↑ ↓  Choose section\nTab  Move to controls\nCtrl+1–6  Switch section")
         keys.setObjectName("NavigationHint")
         keys.setWordWrap(True)
         sidebar_layout.addWidget(keys)
@@ -230,6 +231,7 @@ class MainWindow(QMainWindow):
             ("Partitions", self._build_partitions_tab),
             ("Quick tools", self._build_quick_tools_tab),
             ("Console", self._build_logs_tab),
+            ("Credits", CreditsPage),
         )
         for index, (label, build_page) in enumerate(sections):
             self.pages.addWidget(build_page())
