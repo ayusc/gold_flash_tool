@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, Signal
 from typing import List, Dict
 from core.device_info import PartitionInfo
-from ui.material3_theme import M3_PALETTE, _checked_icon, _unchecked_icon
+from ui.material3_theme import M3_PALETTE
 
 class PartitionTableWidget(QWidget):
     read_requested = Signal(list)
@@ -30,7 +30,7 @@ class PartitionTableWidget(QWidget):
         ctrl_bar.setSpacing(10)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("🔍  Search partition by name (e.g. boot, vbmeta, super)...")
+        self.search_edit.setPlaceholderText("Search partitions…")
         self.search_edit.textChanged.connect(self._filter_table)
         ctrl_bar.addWidget(self.search_edit, stretch=2)
 
@@ -50,46 +50,11 @@ class PartitionTableWidget(QWidget):
             "", "#", "Partition Name", "Offset (Sector)", "Size", "Type GUID", "Image File", "Select"
         ])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setTabKeyNavigation(False)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setAlternatingRowColors(True)
-        self.table.setStyleSheet(f"""
-            QTableWidget {{
-                background-color: #181B22;
-                alternate-background-color: #1F232C;
-                color: #F0F2F6;
-                gridline-color: #2D3340;
-                selection-background-color: rgba(229, 169, 60, 0.25);
-                selection-color: #E5A93C;
-            }}
-            QTableWidget::item {{
-                background-color: #181B22;
-                color: #F0F2F6;
-                padding: 6px 10px;
-                border-bottom: 1px solid rgba(54, 59, 72, 0.4);
-            }}
-            QTableWidget::item:alternate {{
-                background-color: #1F232C;
-                color: #F0F2F6;
-            }}
-            QTableWidget::item:selected {{
-                background-color: rgba(229, 169, 60, 0.25);
-                color: #E5A93C;
-            }}
-            QTableWidget::item:disabled {{
-                color: #717888;
-                background-color: #181B22;
-            }}
-            QTableWidget::indicator {{
-                width: 20px;
-                height: 20px;
-            }}
-            QTableWidget::indicator:checked {{
-                image: url("{_checked_icon}");
-            }}
-            QTableWidget::indicator:unchecked {{
-                image: url("{_unchecked_icon}");
-            }}
-        """)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
@@ -122,16 +87,16 @@ class PartitionTableWidget(QWidget):
 
         action_bar.addStretch()
 
-        self.btn_read = QPushButton("📥  Read Selected")
+        self.btn_read = QPushButton("Read selected")
         self.btn_read.setProperty("class", "PrimaryButton")
         self.btn_read.clicked.connect(self._on_read_clicked)
         action_bar.addWidget(self.btn_read)
 
-        self.btn_write = QPushButton("📤  Flash Selected")
+        self.btn_write = QPushButton("Flash selected")
         self.btn_write.clicked.connect(self._on_write_clicked)
         action_bar.addWidget(self.btn_write)
 
-        self.btn_erase = QPushButton("🗑️  Erase")
+        self.btn_erase = QPushButton("Erase selected")
         self.btn_erase.setProperty("class", "DangerButton")
         self.btn_erase.clicked.connect(self._on_erase_clicked)
         action_bar.addWidget(self.btn_erase)
@@ -184,10 +149,10 @@ class PartitionTableWidget(QWidget):
             if img_path and os.path.exists(img_path):
                 img_item = QTableWidgetItem(img_path)
                 img_item.setToolTip(img_path)
-                img_item.setForeground(QColor("#4CAF50"))
+                img_item.setForeground(QColor("#F2F2F2"))
             else:
                 img_item = QTableWidgetItem("-")
-                img_item.setForeground(QColor("#717888"))
+                img_item.setForeground(QColor("#8C8C8C"))
             img_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             self.table.setItem(row, 6, img_item)
 
@@ -195,22 +160,22 @@ class PartitionTableWidget(QWidget):
             btn_select.setCursor(Qt.PointingHandCursor)
             btn_select.setStyleSheet("""
                 QPushButton {
-                    background-color: #262B36;
-                    color: #E5A93C;
-                    border: 1px solid #3E4656;
+                    background-color: #181818;
+                    color: #F2F2F2;
+                    border: 1px solid #444444;
                     border-radius: 4px;
                     padding: 2px 8px;
                     font-size: 11px;
                     font-weight: bold;
                 }
-                QPushButton:hover {
-                    background-color: #323847;
-                    border-color: #E5A93C;
+                QPushButton:hover, QPushButton:focus {
+                    background-color: #242424;
+                    border-color: #F2F2F2;
                     color: #FFFFFF;
                 }
                 QPushButton:pressed {
-                    background-color: #E5A93C;
-                    color: #12151A;
+                    background-color: #F2F2F2;
+                    color: #101010;
                 }
             """)
             btn_select.clicked.connect(lambda _, r=row, p=part: self._on_select_image_for_row(r, p))
@@ -246,7 +211,7 @@ class PartitionTableWidget(QWidget):
             img_item = QTableWidgetItem(filepath)
             img_item.setToolTip(filepath)
             img_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            img_item.setForeground(QColor("#4CAF50"))
+            img_item.setForeground(QColor("#F2F2F2"))
             self.table.setItem(row, 6, img_item)
 
     def apply_scatter_mapping(self, scatter_dict: Dict[str, str]):

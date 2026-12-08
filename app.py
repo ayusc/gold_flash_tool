@@ -12,10 +12,9 @@ if BASE_DIR not in sys.path:
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPalette, QColor
+from PySide6.QtGui import QPalette, QColor
 
-from core.paths import get_asset_path
-from ui.material3_theme import MATERIAL3_STYLE
+from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
 from ui.main_window import MainWindow
 
 
@@ -76,31 +75,33 @@ def main():
     app.setDesktopFileName("gold_flash_tool")
     app.setOrganizationName("AyusChatterjee")
 
+    app.setStyle("Fusion")
     dark_pal = QPalette()
-    dark_pal.setColor(QPalette.Window, QColor("#181B22"))
-    dark_pal.setColor(QPalette.WindowText, QColor("#F0F2F6"))
-    dark_pal.setColor(QPalette.Base, QColor("#101216"))
-    dark_pal.setColor(QPalette.AlternateBase, QColor("#181B22"))
-    dark_pal.setColor(QPalette.ToolTipBase, QColor("#F0F2F6"))
-    dark_pal.setColor(QPalette.ToolTipText, QColor("#101216"))
-    dark_pal.setColor(QPalette.Text, QColor("#F0F2F6"))
-    dark_pal.setColor(QPalette.Button, QColor("#1F232C"))
-    dark_pal.setColor(QPalette.ButtonText, QColor("#F0F2F6"))
-    dark_pal.setColor(QPalette.BrightText, QColor("#E5A93C"))
-    dark_pal.setColor(QPalette.Link, QColor("#E5A93C"))
-    dark_pal.setColor(QPalette.Highlight, QColor("#E5A93C"))
-    dark_pal.setColor(QPalette.HighlightedText, QColor("#1E1400"))
+    roles = {
+        QPalette.Window: "surface_card",
+        QPalette.WindowText: "text_primary",
+        QPalette.Base: "surface",
+        QPalette.AlternateBase: "surface_card",
+        QPalette.ToolTipBase: "surface_high",
+        QPalette.ToolTipText: "text_primary",
+        QPalette.Text: "text_primary",
+        QPalette.Button: "surface_high",
+        QPalette.ButtonText: "text_primary",
+        QPalette.BrightText: "primary",
+        QPalette.Link: "primary",
+        QPalette.Highlight: "primary",
+        QPalette.HighlightedText: "on_primary",
+        QPalette.PlaceholderText: "text_tertiary",
+    }
+    for role, color in roles.items():
+        dark_pal.setColor(role, QColor(M3_PALETTE[color]))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        dark_pal.setColor(QPalette.Disabled, role, QColor(M3_PALETTE["text_tertiary"]))
     app.setPalette(dark_pal)
     app.setStyleSheet(MATERIAL3_STYLE)
 
-    icon_path = get_asset_path("icon.png")
-    if os.path.exists(icon_path):
-        app_icon = QIcon(icon_path)
-        app.setWindowIcon(app_icon)
-
     window = MainWindow()
-    if os.path.exists(icon_path):
-        window.setWindowIcon(QIcon(icon_path))
+    app.setWindowIcon(window.windowIcon())
 
     window.show()
     sys.exit(app.exec())
