@@ -8,6 +8,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: Create a new release (clears previous releases and tags)
+        type: boolean
+        default: false
 
 concurrency:
   group: build-and-release-${{ github.ref }}
@@ -159,7 +164,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [build-linux, build-windows]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.create_release
     runs-on: ubuntu-latest
     permissions:
       contents: write
