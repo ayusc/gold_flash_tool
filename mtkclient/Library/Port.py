@@ -47,7 +47,11 @@ class Port(metaclass=LogBase):
         return self.cdc.usbwrite(*args, **kwargs)
 
     def close(self, *args, **kwargs):
-        return self.cdc.close(*args, **kwargs)
+        try:
+            return self.cdc.close(*args, **kwargs)
+        finally:
+            if not self.serialportname:
+                self.mtk.serialportname = None
 
     def rdword(self, *args, **kwargs):
         return self.cdc.rdword(*args, **kwargs)
@@ -100,22 +104,17 @@ class Port(metaclass=LogBase):
             time.sleep(interval)
         return False
 
-    def run_serial_handshake(self, retries=5):
+    def run_serial_handshake(self, retries=3):
         ep_out = self.cdc.write
         ep_in = self.cdc.read
-        self.cdc.set_line_coding(921600, 0, 8, 1)
-        self.cdc.setcontrollinestate(rts=True, dtr=True)
+        try:
+            self.cdc.set_line_coding(921600, 0, 8, 1)
+            self.cdc.setcontrollinestate(rts=True, dtr=True)
+        except Exception:
+            pass
 
         startcmd = b"\xa0\x0a\x50\x05"
         expected_echo = bytes(~b & 0xFF for b in startcmd)
-        brom_pids = [0x3, 0xF200, 0xD1E9, 0xD1E2, 0xD1EC, 0xD1DD]
-        if getattr(self.cdc, "pid", None) not in brom_pids:
-            ep_out(b"\xa0")
-            try:
-                ep_in(1, timeout=30)
-                ep_in(None, timeout=10)
-            except Exception:
-                pass
 
         for _ in range(retries):
             received = b""
@@ -123,7 +122,7 @@ class Port(metaclass=LogBase):
                 for byte in startcmd:
                     if not ep_out(bytes([byte])):
                         raise ValueError("Write failed")
-                    echo = ep_in(1, timeout=200)
+                    echo = ep_in(1, timeout=150)
                     if len(echo) != 1 or echo[0] != (~byte & 0xFF):
                         raise ValueError(f"Echo mismatch: got {echo!r}, expected {~byte & 0xFF:02x}")
                     received += echo
@@ -134,15 +133,21 @@ class Port(metaclass=LogBase):
                 self.debug(str(serr))
                 time.sleep(0.01)
             try:
-                ep_in(None, timeout=50)
+                ep_in(None, timeout=20)
             except Exception:
                 pass
         return False
 
     def serial_handshake(self, maxtries=None, loop=0):
-        if self.cdc.connected and self.run_serial_handshake():
-            self.info("Handshake successful.")
-            return True
+        if self.cdc.connected:
+            try:
+                if self.run_serial_handshake():
+                    self.info("Handshake successful.")
+                    return True
+            except Exception as serr:
+                self.debug(str(serr))
+            if maxtries == 1:
+                return False
         counter = 0
         while 1:
             try:
@@ -178,34 +183,29 @@ class Port(metaclass=LogBase):
                 self.debug(str(serr))
         return False
 
-    def run_handshake(self, retries=5):
+    def run_handshake(self, retries=3):
         ep_out = self.cdc.EP_OUT.write
         ep_in = self.cdc.EP_IN.read
         maxinsize = self.cdc.EP_IN.wMaxPacketSize
 
-        self.cdc.set_line_coding(921600, 0, 8, 1)
-        self.cdc.setcontrollinestate(rts=True, dtr=True)
+        try:
+            self.cdc.set_line_coding(921600, 0, 8, 1)
+            self.cdc.setcontrollinestate(rts=True, dtr=True)
+        except Exception:
+            pass
 
         startcmd = b"\xa0\x0a\x50\x05"
         expected_echo = bytes(~b & 0xFF for b in startcmd)
-
-        brom_pids = [0x3, 0xF200, 0xD1E9, 0xD1E2, 0xD1EC, 0xD1DD]
-        if self.cdc.pid not in brom_pids:
-            ep_out(b"\xa0")
-            try:
-                ep_in(maxinsize, timeout=30)
-            except Exception:
-                pass
 
         for attempt in range(retries):
             received = b""
             try:
                 for byte in startcmd:
-                    written = ep_out(bytes([byte]), timeout=500)
+                    written = ep_out(bytes([byte]), timeout=200)
                     if written != 1:
                         raise ValueError("Write failed")
 
-                    echo = ep_in(1, timeout=500)
+                    echo = ep_in(1, timeout=200)
                     if len(echo) != 1 or echo[0] != (~byte & 0xFF):
                         raise ValueError(f"Echo mismatch: got {echo!r}, expected {~byte & 0xFF:02x}")
 
@@ -220,16 +220,22 @@ class Port(metaclass=LogBase):
                 time.sleep(0.01)
 
             try:
-                ep_in(maxinsize, timeout=50)
-            except:
+                ep_in(maxinsize, timeout=20)
+            except Exception:
                 pass
 
         self.info("Handshake failed after retries")
         return False
 
     def handshake(self, maxtries=None, loop=0):
-        if self.cdc.connected and self.run_handshake():
-            return True
+        if self.cdc.connected:
+            try:
+                if self.run_handshake():
+                    return True
+            except Exception as serr:
+                self.debug(str(serr))
+            if maxtries == 1:
+                return False
         counter = 0
 
         while not self.cdc.connected:

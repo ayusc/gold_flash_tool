@@ -35,7 +35,13 @@ class MtkLogHandler(logging.Handler):
                 self.engine.log("error", f"[DA] {msg}")
             elif lvl == "warning":
                 self.engine.log("warning", f"[DA] {msg}")
-            elif lvl == "info" and any(k in msg.lower() for k in ["status", "error", "write", "flash", "protect", "seccfg", "denied", "lock", "fail", "success", "jumping", "received", "stage"]):
+            elif lvl == "info" and "waiting for preloader" not in msg.lower() and any(
+                k in msg.lower() for k in [
+                    "status", "error", "write", "flash", "protect", "seccfg",
+                    "denied", "lock", "fail", "success", "jumping", "received",
+                    "stage", "vcom", "usbdk", "winusb", "handshake", "device detected",
+                ]
+            ):
                 self.engine.log("info", f"[DA] {msg}")
 
             if not self.engine.is_connected and self.engine.progress_callback:
@@ -167,17 +173,19 @@ class GoldEngine:
             self.mtk = Mtk(config=config, loglevel=logging.INFO)
             self.da_handler = DaHandler(self.mtk, logging.INFO)
 
+            root_logger = logging.getLogger()
             mtk_logger = logging.getLogger("mtkclient")
             mtk_logger.propagate = False
             for h in list(mtk_logger.handlers):
                 if isinstance(h, MtkLogHandler):
                     mtk_logger.removeHandler(h)
-            for h in list(logging.getLogger().handlers):
+            for h in list(root_logger.handlers):
                 if isinstance(h, MtkLogHandler):
-                    logging.getLogger().removeHandler(h)
+                    root_logger.removeHandler(h)
 
             log_handler = MtkLogHandler(self)
             mtk_logger.addHandler(log_handler)
+            root_logger.addHandler(log_handler)
 
             connected_device = False
 
@@ -190,7 +198,7 @@ class GoldEngine:
                             self.log("info", "PreLoader port detected! Running handshake...")
                             if self.progress_callback:
                                 self.progress_callback(20, 100, "PreLoader port detected! Running handshake...")
-                            if self.mtk.preloader.init():
+                            if self.mtk.preloader.init(maxtries=1):
                                 hwcode = getattr(self.mtk.config, "hwcode", 0)
                                 hw_sub = getattr(self.mtk.config, "hw_sub_code", 0)
                                 is_iot = getattr(self.mtk.config, "iot", False)
@@ -214,6 +222,12 @@ class GoldEngine:
                                 if self.progress_callback:
                                     self.progress_callback(30, 100, "PreLoader handshake accepted! Reading SoC info...")
                                 break
+                            else:
+                                self.log("warning", "Handshake timed out; waiting for PreLoader port...")
+                                try:
+                                    self.mtk.port.close()
+                                except Exception:
+                                    pass
                 except Exception as e:
                     self.log("debug", f"Connect probe retry: {e}")
 

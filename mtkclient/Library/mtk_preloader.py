@@ -128,7 +128,7 @@ class Preloader(metaclass=LogBase):
         self.echo = self.mtk.port.echo
         self.sendcmd = self.mtk.port.mtk_cmd
 
-    def init(self, display=True, directory: str = None):
+    def init(self, display=True, directory: str = None, maxtries: int = None):
         if directory:
             self.mtk.config.hwparam_path = directory
         if os.path.exists(os.path.join(self.mtk.config.hwparam_path, ".state")):
@@ -142,20 +142,21 @@ class Preloader(metaclass=LogBase):
         self.info("Status: Waiting for PreLoader VCOM, please reconnect mobile/iot device to brom mode")
         self.config.set_gui_status(self.config.tr("Status: Waiting for connection"))
         res = False
-        maxtries = 100
+        per_loop = 100 if maxtries is None else maxtries
+        max_outer = 1000 if maxtries is None else 1
         tries = 0
-        while not res and tries < 1000:
+        while not res and tries < max_outer:
             if self.mtk.serialportname:
-                res = self.mtk.port.serial_handshake(maxtries=maxtries)
+                res = self.mtk.port.serial_handshake(maxtries=per_loop)
             else:
-                res = self.mtk.port.handshake(maxtries=maxtries)
+                res = self.mtk.port.handshake(maxtries=per_loop)
             if not res:
                 if display:
                     self.error("Status: Handshake failed, retrying...")
                     self.config.set_gui_status(self.config.tr("Status: Handshake failed, retrying..."))
                 self.mtk.port.close()
                 tries += 1
-        if tries == 1000:
+        if not res:
             return False
 
         if not self.echo(self.Cmd.GET_HW_CODE.value):
