@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: Create a new release (clears previous releases and tags)
+        description: Create a new release
         type: boolean
         default: false
 
@@ -183,21 +183,6 @@ jobs:
 
       - name: Verify downloaded release assets
         run: ls -lh release-assets/
-
-      - name: Clear old releases and tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for tag in $(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName -q '.[].tagName'); do
-            echo "Deleting old release: $tag"
-            gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
-          done
-          for tag in $(gh api "repos/${{ github.repository }}/git/refs/tags" --paginate -q '.[].ref' 2>/dev/null | sed 's|refs/tags/||'); do
-            if [ -n "$tag" ]; then
-              echo "Deleting old tag: $tag"
-              gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$tag" || true
-            fi
-          done
 
       - name: Publish new release
         uses: softprops/action-gh-release@v3
