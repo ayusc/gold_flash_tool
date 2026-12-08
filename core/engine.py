@@ -39,7 +39,7 @@ class MtkLogHandler(logging.Handler):
                 k in msg.lower() for k in [
                     "status", "error", "write", "flash", "protect", "seccfg",
                     "denied", "lock", "fail", "success", "jumping", "received",
-                    "stage", "vcom", "usbdk", "winusb", "handshake", "device detected",
+                    "stage", "vcom", "usbdk", "winusb", "libusb0", "usb link", "handshake", "device detected",
                 ]
             ):
                 self.engine.log("info", f"[DA] {msg}")
@@ -188,10 +188,11 @@ class GoldEngine:
             root_logger.addHandler(log_handler)
 
             connected_device = False
+            prefer_serial = False
 
             while not self._cancel_requested:
                 try:
-                    if self.mtk.port.wait_for_device(max_attempts=1, wait=False):
+                    if self.mtk.port.wait_for_device(max_attempts=1, wait=False, prefer_serial=prefer_serial):
                         if getattr(self.mtk.port.cdc, "connected", False):
                             if self.progress_callback:
                                 self.progress_callback(10, 100, "PreLoader port detected! Initializing USB link...")
@@ -224,10 +225,14 @@ class GoldEngine:
                                 break
                             else:
                                 self.log("warning", "Handshake timed out; waiting for PreLoader port...")
+                                if sys.platform.startswith("win32"):
+                                    prefer_serial = not prefer_serial
                                 try:
                                     self.mtk.port.close()
                                 except Exception:
                                     pass
+                    else:
+                        prefer_serial = False
                 except Exception as e:
                     self.log("debug", f"Connect probe retry: {e}")
 

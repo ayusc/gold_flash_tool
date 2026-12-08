@@ -487,6 +487,9 @@ class UsbClass(DeviceClass):
         self.backend = backend
         self.connected = True
         self._driver_warned = False
+        if sys.platform.startswith('win32'):
+            backend_name = "UsbDk" if backend is self._usbdk_backend else ("libusb0" if backend is self._libusb0_backend else "WinUSB")
+            self.info(f"USB link opened via {backend_name} ({self.vid:04x}:{self.pid:04x})")
         return "ok"
 
     def connect(self, ep_in=-1, ep_out=-1, devclass=0x2):
