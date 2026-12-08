@@ -19,7 +19,7 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux AppImage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -33,7 +33,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 libusb-1.0-0 squashfs-tools curl
+          sudo apt-get install -y libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 libusb-1.0-0 squashfs-tools curl qemu-user
 
       - name: Install Python dependencies
         run: |
@@ -65,13 +65,22 @@ jobs:
         run: |
           ./dist/GoldFlashTool-x86_64.AppImage --appimage-extract >/dev/null
           ./squashfs-root/AppRun --check-deps
+          LD_LIBRARY_PATH="$PWD/squashfs-root/usr/bin:$PWD/squashfs-root/usr/bin/_internal:${LD_LIBRARY_PATH:-}" \
+            qemu-x86_64 -cpu Westmere ./squashfs-root/usr/bin/gold_flash_tool --check-deps
           set +e
           QT_QPA_PLATFORM=offscreen timeout 4s ./squashfs-root/AppRun
           rc=$?
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            rm -rf squashfs-root
+            exit "$rc"
+          fi
+          QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$PWD/squashfs-root/usr/bin:$PWD/squashfs-root/usr/bin/_internal:${LD_LIBRARY_PATH:-}" \
+            timeout 8s qemu-x86_64 -cpu Westmere ./squashfs-root/usr/bin/gold_flash_tool
+          qemurc=$?
           set -e
           rm -rf squashfs-root
-          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
-            exit "$rc"
+          if [ "$qemurc" -ne 124 ] && [ "$qemurc" -ne 0 ]; then
+            exit "$qemurc"
           fi
           ls -lh dist/GoldFlashTool-x86_64.AppImage
 
