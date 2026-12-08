@@ -15,15 +15,18 @@ class PartitionInfo:
 
     @property
     def human_size(self) -> str:
-        size = self.size_bytes
-        if size < 1024:
-            return f"{size} B"
-        elif size < 1024 * 1024:
-            return f"{size / 1024:.2f} KB"
-        elif size < 1024 * 1024 * 1024:
-            return f"{size / (1024 * 1024):.2f} MB"
-        else:
-            return f"{size / (1024 * 1024 * 1024):.2f} GB"
+        return format_size(self.size_bytes)
+
+
+def format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 ** 2:
+        return f"{size / 1024:.2f} KB"
+    if size < 1024 ** 3:
+        return f"{size / 1024 ** 2:.2f} MB"
+    return f"{size / 1024 ** 3:.2f} GB"
+
 
 @dataclass
 class StorageInfo:
