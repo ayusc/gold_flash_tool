@@ -72,7 +72,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("gold_flash_tool")
     app.setApplicationDisplayName("GOLD FLASH TOOL")
-    app.setDesktopFileName("gold_flash_tool")
+    app.setDesktopFileName("io.github.ayusc.gold_flash_tool")
     app.setOrganizationName("AyusChatterjee")
 
     app.setStyle("Fusion")

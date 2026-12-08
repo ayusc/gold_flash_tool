@@ -39,9 +39,9 @@ if [ -d "${APPDIR}/usr/bin/_internal" ]; then
     cp -r "${PROJECT_DIR}/assets/"* "${APPDIR}/usr/bin/_internal/assets/"
 fi
 
-cp "${PROJECT_DIR}/packaging/gold_flash_tool.desktop" "${APPDIR}/"
-cp "${PROJECT_DIR}/packaging/gold_flash_tool.desktop" "${APPDIR}/usr/share/applications/"
-cp "${PROJECT_DIR}/packaging/gold_flash_tool.appdata.xml" "${APPDIR}/usr/share/metainfo/"
+cp "${SCRIPT_DIR}/io.github.ayusc.gold_flash_tool.desktop" "${APPDIR}/"
+cp "${SCRIPT_DIR}/io.github.ayusc.gold_flash_tool.desktop" "${APPDIR}/usr/share/applications/"
+cp "${SCRIPT_DIR}/io.github.ayusc.gold_flash_tool.appdata.xml" "${APPDIR}/usr/share/metainfo/"
 cp "${PROJECT_DIR}/assets/icon.png" "${APPDIR}/gold_flash_tool.png"
 cp "${PROJECT_DIR}/assets/icon.png" "${APPDIR}/.DirIcon"
 cp "${PROJECT_DIR}/assets/icon.png" "${APPDIR}/usr/share/pixmaps/gold_flash_tool.png"
