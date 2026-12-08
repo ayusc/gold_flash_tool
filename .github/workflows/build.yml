@@ -41,8 +41,9 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Stamp release version
-        run: |
-          python -c "from pathlib import Path; Path('core/version.py').write_text('APP_VERSION = \"1.0.${{ github.run_number }}\"\nGITHUB_REPO = \"ayusc/gold_flash_tool\"\n', encoding='utf-8')"
+        env:
+          BUILD_RUN_NUMBER: ${{ github.run_number }}
+        run: python -c "import os, pathlib; v = '1.0.' + os.environ['BUILD_RUN_NUMBER']; q = chr(34); pathlib.Path('core/version.py').write_text(f'APP_VERSION = {q}{v}{q}' + chr(10) + f'GITHUB_REPO = {q}ayusc/gold_flash_tool{q}' + chr(10), encoding='utf-8')"
 
       - name: Verify Python compilation and dependencies
         run: |
@@ -114,8 +115,9 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Stamp release version
-        run: |
-          python -c "from pathlib import Path; Path('core/version.py').write_text('APP_VERSION = \"1.0.${{ github.run_number }}\"\nGITHUB_REPO = \"ayusc/gold_flash_tool\"\n', encoding='utf-8')"
+        env:
+          BUILD_RUN_NUMBER: ${{ github.run_number }}
+        run: python -c "import os, pathlib; v = '1.0.' + os.environ['BUILD_RUN_NUMBER']; q = chr(34); pathlib.Path('core/version.py').write_text(f'APP_VERSION = {q}{v}{q}' + chr(10) + f'GITHUB_REPO = {q}ayusc/gold_flash_tool{q}' + chr(10), encoding='utf-8')"
 
       - name: Verify Python compilation and dependencies
         run: |
