@@ -127,6 +127,7 @@ class UsbClass(DeviceClass):
         self._libusb0_checked = False
         self._driver_warned = False
         self.last_driver_warning = None
+        self._last_open_error = None
         self.configuration = None
         self.queue = Queue()
         self.rxleft = bytearray()
@@ -388,14 +389,25 @@ class UsbClass(DeviceClass):
         self.pid = dev.idProduct
         self.interface = self.portconfig[dev.idVendor][dev.idProduct]
         self.configuration = None
+        self._last_open_error = None
+
+        if not sys.platform.startswith('win32'):
+            for iface_idx in (0, 1):
+                try:
+                    if self.device.is_kernel_driver_active(iface_idx):
+                        self.device.detach_kernel_driver(iface_idx)
+                except Exception:
+                    pass
 
         try:
             self.configuration = self.device.get_active_configuration()
-        except (usb.core.USBError, NotImplementedError, OSError):
+        except (usb.core.USBError, NotImplementedError, OSError) as err:
+            self._last_open_error = str(err)
             try:
                 self.device.set_configuration()
                 self.configuration = self.device.get_active_configuration()
-            except (usb.core.USBError, NotImplementedError, OSError):
+            except (usb.core.USBError, NotImplementedError, OSError) as err2:
+                self._last_open_error = str(err2)
                 self.configuration = None
 
         if self.configuration is None:
@@ -455,7 +467,8 @@ class UsbClass(DeviceClass):
 
         try:
             usb.util.claim_interface(self.device, self.interface)
-        except (usb.core.USBError, NotImplementedError, OSError):
+        except (usb.core.USBError, NotImplementedError, OSError) as err:
+            self._last_open_error = str(err)
             try:
                 usb.util.dispose_resources(self.device)
             except Exception:
@@ -532,10 +545,30 @@ class UsbClass(DeviceClass):
         if seen_blocked and not self._driver_warned:
             self._driver_warned = True
             vp = f" ({last_vid_pid[0]:04x}:{last_vid_pid[1]:04x})" if last_vid_pid else ""
-            self.last_driver_warning = (
-                f"MediaTek USB device{vp} detected, but Windows blocked raw USB access. "
-                "Run as Administrator with UsbDk installed, or install WinUSB via Zadig."
-            )
+            if sys.platform.startswith('win32'):
+                self.last_driver_warning = (
+                    f"MediaTek USB device{vp} detected, but Windows blocked raw USB access. "
+                    "Run as Administrator with UsbDk installed, or install WinUSB via Zadig."
+                )
+            else:
+                err_msg = str(self._last_open_error or "").strip()
+                err_low = err_msg.lower()
+                if "access" in err_low or "permission" in err_low or "errno 13" in err_low:
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but Linux denied USB access ({err_msg}). "
+                        "Run with sudo/pkexec or add a udev rule for VID 0e8d."
+                    )
+                elif "busy" in err_low or "errno 16" in err_low:
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but another driver/ModemManager locked it ({err_msg}). "
+                        "Stop ModemManager or run with sudo."
+                    )
+                else:
+                    detail = f" ({err_msg})" if err_msg else ""
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but Linux could not claim raw USB access{detail}. "
+                        "Check udev permissions for VID 0e8d or run with sudo."
+                    )
             self.debug(self.last_driver_warning)
         else:
             self.debug("Couldn't detect the device. Is it connected ?")
@@ -546,26 +579,32 @@ class UsbClass(DeviceClass):
         self.rxleft = bytearray()
         if self.connected:
             try:
-                if reset:
+                if reset and not sys.platform.startswith('win32'):
                     self.device.reset()
-                try:
-                    if not self.device.is_kernel_driver_active(self.interface):
-                        self.device.attach_kernel_driver(0)
-                except Exception:
-                    pass
+                if not sys.platform.startswith('win32'):
+                    try:
+                        if not self.device.is_kernel_driver_active(self.interface):
+                            self.device.attach_kernel_driver(0)
+                    except Exception:
+                        pass
             except Exception as err:
-                self.info(str(err))
-            if reset:
+                self.debug(str(err))
+            if reset and not sys.platform.startswith('win32'):
                 try:
                     if not self.device.is_kernel_driver_active(0):
                         self.device.attach_kernel_driver(0)
                 except Exception:
                     pass
-            pass
-            usb.util.dispose_resources(self.device)
-            del self.device
-            if reset:
-                time.sleep(2)
+            try:
+                usb.util.dispose_resources(self.device)
+            except Exception:
+                pass
+            try:
+                del self.device
+            except Exception:
+                pass
+            if reset and not sys.platform.startswith('win32'):
+                time.sleep(1.0)
             self.connected = False
 
     def write(self, command, pktsize=None):
@@ -627,10 +666,6 @@ class UsbClass(DeviceClass):
             w_max_packet_size = self.EP_IN.wMaxPacketSize
         extend = res.extend
         fast = self.fast
-        buffer = None
-        buflen = min(resplen, w_max_packet_size)
-        if self.fast:
-            buffer = b[:buflen]
         bytestoread = resplen
         while bytestoread > 0:
             bytestoread = resplen - len(res) if len(res) < resplen else 0
@@ -645,37 +680,28 @@ class UsbClass(DeviceClass):
                 if endearly:
                     break
                 continue
-            sz = min(buflen, bytestoread)
             try:
+                req_sz = w_max_packet_size
                 if fast:
-                    rlen = epr(buffer, timeout)
-                    if rlen > sz:
-                        self.warning("Buffer overflow")
-                        q.put(buffer[rlen:])
-                        if self.loglevel == logging.DEBUG:
-                            self.warning(traceback.format_exc())
-                            self.warning(f"{rlen} vs {sz}")
-                            self.warning(buffer[sz:].hex())
-                            sys.stdout.flush()
-                    extend(buffer[:rlen])
-                    if rlen < sz and maxtimeout == -1:
-                        break
-                else:
-                    dt = epr(w_max_packet_size)
-                    rlen = len(dt)
-                    if rlen > sz:
-                        if loglevel == logging.DEBUG:
-                            self.debug(f"USB long packet {rlen} vs {sz}: {bytes(dt).hex()}")
-                        self.rxleft.extend(dt[sz:])
-                        dt = dt[:sz]
-                        rlen = sz
-                    extend(dt)
-                    if endearly and rlen!=0:
-                        break
-                    if rlen < sz and maxtimeout == -1:
-                        break
+                    req_sz = max(
+                        w_max_packet_size,
+                        min(0x10000, ((bytestoread + w_max_packet_size - 1) // w_max_packet_size) * w_max_packet_size)
+                    )
+                dt = epr(req_sz, self.timeout)
+                rlen = len(dt)
+                if rlen > bytestoread:
+                    if loglevel == logging.DEBUG:
+                        self.debug(f"USB long packet {rlen} vs {bytestoread}: {bytes(dt).hex()}")
+                    self.rxleft.extend(dt[bytestoread:])
+                    dt = dt[:bytestoread]
+                    rlen = bytestoread
+                extend(dt)
+                if endearly and rlen != 0:
+                    break
+                if rlen < req_sz and maxtimeout == -1:
+                    break
             except usb.core.USBError as e:
-                error = str(e.strerror)
+                error = str(e.strerror or e)
                 if "timed out" in error:
                     self.debug("Timed out")
                     if timeout == maxtimeout:
@@ -685,9 +711,10 @@ class UsbClass(DeviceClass):
                 elif "Overflow" in error:
                     self.error("USB Overflow")
                     return b""
-                elif "No such device" in error:
+                elif "No such device" in error or "Entity not found" in error:
                     self.error("Device disconnected")
-                    sys.exit(1)
+                    self.connected = False
+                    return b""
                 else:
                     self.info(repr(e))
                     return b""

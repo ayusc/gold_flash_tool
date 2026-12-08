@@ -94,7 +94,7 @@ class Port(metaclass=LogBase):
             self.serial_cdc.connected = False
         return False
 
-    def wait_for_device(self, max_attempts=300, interval=2, wait=True, prefer_serial=False):
+    def wait_for_device(self, max_attempts=300, interval=2, wait=True, prefer_serial=False, quiet=False):
         for attempt in range(max_attempts):
             connectors = (self._try_connect_serial, self._try_connect_usb) if prefer_serial else (self._try_connect_usb, self._try_connect_serial)
             for connector in connectors:
@@ -109,10 +109,11 @@ class Port(metaclass=LogBase):
                 return True
             if not wait:
                 return False
-            if attempt == 0:
-                self.info("Waiting for device... plug the powered-off phone with USB cable (PreLoader mode)")
-            elif attempt % 15 == 0:
-                self.info(f"Still waiting for device... ({attempt * interval}s elapsed)")
+            if not quiet:
+                if attempt == 0:
+                    self.info("Waiting for device... plug the powered-off phone with USB cable (PreLoader mode)")
+                elif attempt % 15 == 0:
+                    self.info(f"Still waiting for device... ({attempt * interval}s elapsed)")
             time.sleep(interval)
         return False
 

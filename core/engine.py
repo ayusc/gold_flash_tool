@@ -130,10 +130,15 @@ class GoldEngine:
             class ProgressProxy:
                 def __init__(proxy_self, engine):
                     proxy_self.engine = engine
+                    proxy_self._last_emit = 0.0
 
                 def emit(proxy_self, pos, total=None):
                     if total is None or total <= 0:
                         total = getattr(proxy_self.engine, "_active_task_total_bytes", 0)
+                    now = time.monotonic()
+                    if pos > 0 and (total <= 0 or pos < total) and (now - proxy_self._last_emit) < 0.08:
+                        return
+                    proxy_self._last_emit = now
 
                     if total > 0:
                         pct = min(100, max(0, int((pos / total) * 100)))

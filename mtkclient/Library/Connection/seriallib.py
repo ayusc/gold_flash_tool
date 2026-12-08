@@ -132,7 +132,7 @@ class SerialClass(DeviceClass):
 
     def write(self, command, pktsize=None):
         if pktsize is None:
-            pktsize = 512
+            pktsize = 16384
         if isinstance(command, str):
             command = bytes(command, 'utf-8')
         pos = 0
@@ -163,8 +163,6 @@ class SerialClass(DeviceClass):
                         return False
                     pass
         self.verify_data(bytearray(command), "TX:")
-        self.device.flush()
-        time.sleep(0.005)
         return True
 
     def read(self, length=None, timeout=-1):

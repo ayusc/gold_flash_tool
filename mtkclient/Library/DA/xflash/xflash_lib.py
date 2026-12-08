@@ -154,15 +154,17 @@ class DAXFlash(metaclass=LogBase):
             params = [params]
         for param in params:
             pkt = pack("<III", self.cmd.MAGIC, self.data_type.DT_PROTOCOL_FLOW, len(param))
-            if self.usbwrite(pkt):
-                length = len(param)
-                pos = 0
-                while length > 0:
-                    dsize = min(length, 0x200)
-                    if not self.usbwrite(param[pos:pos + dsize]):
-                        break
-                    pos += dsize
-                    length -= dsize
+            if not self.usbwrite(pkt):
+                return False
+            length = len(param)
+            pos = 0
+            chunk_size = 0x10000
+            while length > 0:
+                dsize = min(length, chunk_size)
+                if not self.usbwrite(param[pos:pos + dsize]):
+                    return False
+                pos += dsize
+                length -= dsize
         status = self.status()
         if status in [0, 0xc0010001]:
             return True
@@ -1111,14 +1113,16 @@ class DAXFlash(metaclass=LogBase):
         if speed == b"full-speed" and self.daconfig.reconnect:
             self.info("Reconnecting to stage2 with higher speed")
             self.config.set_gui_status(self.config.tr("Reconnecting to stage2 with higher speed"))
-            self.set_usb_speed()
-            self.mtk.port.close(reset=True)
-            time.sleep(2)
-            while not self.mtk.port.cdc.connect():
-                time.sleep(0.5)
-            self.info("Connected to stage2 with higher speed")
-            self.mtk.port.cdc.set_fast_mode(True)
-            self.config.set_gui_status(self.config.tr("Connected to stage2 with higher speed"))
+            if self.set_usb_speed():
+                self.mtk.port.close(reset=False)
+                time.sleep(1.0)
+                if not self.mtk.port.wait_for_device(max_attempts=40, interval=0.25, wait=True, quiet=True):
+                    self.error("Timed out reconnecting to stage2 high-speed USB port")
+                    return False
+                self.info("Connected to stage2 with higher speed")
+                self.mtk.port.cdc.set_fast_mode(True)
+                self.config.set_gui_status(self.config.tr("Connected to stage2 with higher speed"))
+        return True
 
     def set_remote_sec_policy(self, data):
         return self.send_devctrl(self.cmd.SET_REMOTE_SEC_POLICY, data)
@@ -1244,7 +1248,8 @@ class DAXFlash(metaclass=LogBase):
                         self.info("Applying Remote Security Policy unlock (custom image auth bypass)...")
                         if not self.handle_sla(self.daconfig.da2):
                             self.warning("Remote Security Policy bypass not accepted or not needed")
-                    self.reinit(True)
+                    if not self.reinit(True):
+                        return False
                     try:
                         self.set_checksum_level(0x0)
                     except Exception:
