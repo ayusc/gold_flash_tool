@@ -1463,7 +1463,6 @@ class MainWindow(QMainWindow):
                     scatter_map = {sp.name.lower(): sp.file_path for sp in self.scatter_info.downloadable_partitions}
                     self.part_table.apply_scatter_mapping(scatter_map)
 
-                self._select_section(2)
             else:
                 self._update_connection_ui(False)
                 self.status_badge.set_error()
