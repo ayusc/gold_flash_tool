@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
     QDialog, QApplication
 )
-from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
 from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut
 
 from core.engine import GoldEngine
-from core.device_info import PartitionInfo, DeviceInfo
+from core.device_info import PartitionInfo, DeviceInfo, format_size
 from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
@@ -369,7 +369,7 @@ class MainWindow(QMainWindow):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         card_scatter = M3Card("Firmware package")
         s_layout = QHBoxLayout()
@@ -377,15 +377,16 @@ class MainWindow(QMainWindow):
 
         self.edit_scatter_path = QLineEdit()
         self.edit_scatter_path.setReadOnly(True)
+        self.edit_scatter_path.setAccessibleName("Scatter file path")
         self.edit_scatter_path.setPlaceholderText("Select scatter file (*.txt) from extracted fastboot/stock firmware...")
         s_layout.addWidget(self.edit_scatter_path, stretch=1)
 
-        self.btn_load_scatter = QPushButton("Browse…")
+        self.btn_load_scatter = QPushButton("Choose scatter file…")
         self.btn_load_scatter.setProperty("class", "PrimaryButton")
         self.btn_load_scatter.clicked.connect(self._choose_scatter_file)
         s_layout.addWidget(self.btn_load_scatter)
 
-        self.btn_clear_scatter = QPushButton("Reset")
+        self.btn_clear_scatter = QPushButton("Clear package")
         self.btn_clear_scatter.clicked.connect(self._clear_scatter)
         s_layout.addWidget(self.btn_clear_scatter)
 
@@ -410,15 +411,17 @@ class MainWindow(QMainWindow):
         sc_ctrl_bar.setSpacing(10)
 
         self.edit_sc_search = QLineEdit()
-        self.edit_sc_search.setPlaceholderText("Search partitions…")
+        self.edit_sc_search.setPlaceholderText("Search partitions or image names…")
+        self.edit_sc_search.setAccessibleName("Search firmware partitions and image names")
+        self.edit_sc_search.setClearButtonEnabled(True)
         self.edit_sc_search.textChanged.connect(self._filter_scatter_table)
         sc_ctrl_bar.addWidget(self.edit_sc_search, stretch=2)
 
-        self.btn_sc_all = QPushButton("Select All")
+        self.btn_sc_all = QPushButton("Select available")
         self.btn_sc_all.clicked.connect(self._scatter_select_all)
         sc_ctrl_bar.addWidget(self.btn_sc_all)
 
-        self.btn_sc_none = QPushButton("Clear Selection")
+        self.btn_sc_none = QPushButton("Clear selection")
         self.btn_sc_none.clicked.connect(self._scatter_select_none)
         sc_ctrl_bar.addWidget(self.btn_sc_none)
 
@@ -426,33 +429,55 @@ class MainWindow(QMainWindow):
 
         self.scatter_table = QTableWidget()
         self.scatter_table.setColumnCount(5)
-        self.scatter_table.setHorizontalHeaderLabels(["", "Partition Name", "File Name", "File Size", "Status"])
+        self.scatter_table.setHorizontalHeaderLabels(["", "Partition", "Image file", "Image size", "Status"])
         self.scatter_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.scatter_table.setTabKeyNavigation(False)
         self.scatter_table.setAlternatingRowColors(True)
         self.scatter_table.setShowGrid(False)
         self.scatter_table.verticalHeader().setDefaultSectionSize(34)
         self.scatter_table.verticalHeader().setVisible(False)
-        self.scatter_table.horizontalHeader().setStretchLastSection(True)
         self.scatter_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self.scatter_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
-        self.scatter_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.scatter_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
-        self.scatter_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
-        self.scatter_table.setColumnWidth(0, 40)
-        self.scatter_table.setColumnWidth(1, 180)
-        self.scatter_table.setColumnWidth(2, 240)
-        self.scatter_table.setColumnWidth(3, 120)
-        layout.addWidget(self.scatter_table)
+        self.scatter_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
+        self.scatter_table.setColumnWidth(0, 34)
+        self.scatter_table.setColumnWidth(1, 156)
+        self.scatter_table.setColumnWidth(3, 100)
+        self.scatter_table.setColumnWidth(4, 160)
+        self.firmware_results = QStackedWidget()
+        self.firmware_results.addWidget(self.scatter_table)
+        empty = M3Card()
+        empty.layout.addStretch()
+        self.fw_empty_title = QLabel()
+        self.fw_empty_title.setProperty("class", "SectionTitle")
+        self.fw_empty_title.setAlignment(Qt.AlignCenter)
+        empty.add_widget(self.fw_empty_title)
+        self.fw_empty_detail = QLabel()
+        self.fw_empty_detail.setProperty("class", "Muted")
+        self.fw_empty_detail.setWordWrap(True)
+        self.fw_empty_detail.setAlignment(Qt.AlignCenter)
+        empty.add_widget(self.fw_empty_detail)
+        self.btn_fw_clear_search = QPushButton("Clear search")
+        self.btn_fw_clear_search.clicked.connect(self.edit_sc_search.clear)
+        empty.layout.addWidget(self.btn_fw_clear_search, alignment=Qt.AlignHCenter)
+        empty.layout.addStretch()
+        self.firmware_results.addWidget(empty)
+        layout.addWidget(self.firmware_results, stretch=1)
 
-        action_bar = QHBoxLayout()
-        action_bar.setSpacing(14)
+        review = M3Card()
+        self.fw_selection = QLabel()
+        self.fw_selection.setProperty("class", "SectionTitle")
+        self.fw_selection.setWordWrap(True)
+        review.add_widget(self.fw_selection)
 
-        self.lbl_fw_status = QLabel("Load a MediaTek scatter text file to begin.")
+        self.lbl_fw_status = QLabel()
         self.lbl_fw_status.setProperty("class", "Muted")
         self.lbl_fw_status.setWordWrap(True)
-        self.lbl_fw_status.setMinimumWidth(0)
-        action_bar.addWidget(self.lbl_fw_status, stretch=1)
+        review.add_widget(self.lbl_fw_status)
+
+        action_bar = QHBoxLayout()
+        action_bar.setSpacing(12)
 
         self.lbl_active_slot = QLabel("Active slot: —")
         self.lbl_active_slot.setToolTip("Currently detected active Android boot slot on device")
@@ -507,9 +532,14 @@ class MainWindow(QMainWindow):
         self.btn_flash_firmware.setFixedHeight(40)
         self.btn_flash_firmware.setEnabled(False)
         self.btn_flash_firmware.clicked.connect(self._start_firmware_flash)
+        action_bar.addStretch()
         action_bar.addWidget(self.btn_flash_firmware)
 
-        layout.addLayout(action_bar)
+        review.add_layout(action_bar)
+        layout.addWidget(review)
+
+        self.scatter_table.itemChanged.connect(self._update_firmware_summary)
+        self._filter_scatter_table("")
         return widget
 
     def _build_partitions_tab(self) -> QWidget:
@@ -646,6 +676,7 @@ class MainWindow(QMainWindow):
             self.status_badge.set_idle("IDLE")
             self.lbl_active_slot.setText("Active slot: —")
             self.btn_flash_firmware.setEnabled(False)
+        self._update_firmware_summary()
 
     def _start_connection(self):
         self.btn_connect.setEnabled(False)
@@ -731,75 +762,120 @@ class MainWindow(QMainWindow):
         downloadable = info.downloadable_partitions
         self.lbl_sc_count.setText(f"Images Found: {len(downloadable)} / {len(info.partitions)}")
 
-        self.scatter_table.setRowCount(len(info.partitions))
-        scatter_map: Dict[str, str] = {}
+        with QSignalBlocker(self.scatter_table):
+            self.scatter_table.setRowCount(len(info.partitions))
+            scatter_map: Dict[str, str] = {}
 
-        for row, sp in enumerate(info.partitions):
-            chk_item = QTableWidgetItem()
-            chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            if sp.file_exists:
-                chk_item.setCheckState(Qt.Checked)
-                scatter_map[sp.name.lower()] = sp.file_path
-            else:
-                chk_item.setCheckState(Qt.Unchecked)
-            self.scatter_table.setItem(row, 0, chk_item)
+            for row, sp in enumerate(info.partitions):
+                chk_item = QTableWidgetItem()
+                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                if sp.file_exists:
+                    chk_item.setCheckState(Qt.Checked)
+                    scatter_map[sp.name.lower()] = sp.file_path
+                else:
+                    chk_item.setCheckState(Qt.Unchecked)
+                self.scatter_table.setItem(row, 0, chk_item)
 
-            item_name = QTableWidgetItem(sp.name)
-            item_name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.scatter_table.setItem(row, 1, item_name)
+                item_name = QTableWidgetItem(sp.name)
+                item_name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.scatter_table.setItem(row, 1, item_name)
 
-            item_file = QTableWidgetItem(sp.file_name)
-            item_file.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.scatter_table.setItem(row, 2, item_file)
+                item_file = QTableWidgetItem(sp.file_name)
+                item_file.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.scatter_table.setItem(row, 2, item_file)
 
-            item_size = QTableWidgetItem(sp.human_size)
-            item_size.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.scatter_table.setItem(row, 3, item_size)
+                item_size = QTableWidgetItem(sp.human_size)
+                item_size.setData(Qt.UserRole, sp.file_size_bytes if sp.file_exists else None)
+                item_size.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.scatter_table.setItem(row, 3, item_size)
 
-            if sp.file_exists:
-                item_st = QTableWidgetItem("● Loaded")
-                item_st.setForeground(QColor("#F2F2F2"))
-            elif sp.file_name.upper() == "NONE":
-                item_st = QTableWidgetItem("○ Skipped")
-                item_st.setForeground(QColor("#8C8C8C"))
-            else:
-                item_st = QTableWidgetItem("⚠️ Missing Image")
-                item_st.setForeground(QColor("#D0D0D0"))
-            item_st.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.scatter_table.setItem(row, 4, item_st)
+                if sp.file_exists:
+                    item_st = QTableWidgetItem("● Loaded")
+                    item_st.setForeground(QColor("#F2F2F2"))
+                elif sp.file_name.upper() == "NONE":
+                    item_st = QTableWidgetItem("○ Skipped")
+                    item_st.setForeground(QColor("#8C8C8C"))
+                else:
+                    item_st = QTableWidgetItem("⚠️ Missing Image")
+                    item_st.setForeground(QColor("#D0D0D0"))
+                item_st.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.scatter_table.setItem(row, 4, item_st)
 
         self._update_scatter_table_slots()
 
         self.part_table.apply_scatter_mapping(scatter_map)
-        self.btn_flash_firmware.setEnabled(len(downloadable) > 0)
-        self.lbl_fw_status.setText(f"Scatter loaded: {len(downloadable)} partition(s) ready for flashing.")
         self._on_log("success", f"Loaded scatter file: {os.path.basename(filepath)} with {len(downloadable)} valid firmware image(s).")
 
     def _filter_scatter_table(self, query: str):
         query = query.strip().lower()
+        visible = 0
         for row in range(self.scatter_table.rowCount()):
             name_item = self.scatter_table.item(row, 1)
             file_item = self.scatter_table.item(row, 2)
-            show = True
-            if query:
-                name_match = bool(name_item and query in name_item.text().lower())
-                file_match = bool(file_item and query in file_item.text().lower())
-                show = name_match or file_match
+            show = any(item and query in item.text().lower() for item in (name_item, file_item))
             self.scatter_table.setRowHidden(row, not show)
+            visible += int(show)
+
+        loaded = self.scatter_table.rowCount()
+        self.firmware_results.setCurrentIndex(0 if visible else 1)
+        self.fw_empty_title.setText("No matching partitions" if loaded else "No firmware package loaded")
+        self.fw_empty_detail.setText(
+            "Try a different partition or image name." if loaded
+            else "Choose a MediaTek scatter text file from an extracted firmware package."
+        )
+        self.btn_fw_clear_search.setVisible(bool(query))
+        self.btn_clear_scatter.setEnabled(bool(loaded))
+        self._update_firmware_summary()
+
+    def _update_firmware_summary(self):
+        selected = hidden = missing = total_bytes = 0
+        has_images = False
+        for row in range(self.scatter_table.rowCount()):
+            check = self.scatter_table.item(row, 0)
+            size = self.scatter_table.item(row, 3)
+            image_bytes = size.data(Qt.UserRole) if size else None
+            has_images |= image_bytes is not None
+            if check and check.checkState() == Qt.Checked:
+                selected += 1
+                hidden += int(self.scatter_table.isRowHidden(row))
+                missing += int(image_bytes is None)
+                total_bytes += image_bytes or 0
+
+        count = f"{selected} selected"
+        if hidden:
+            count += f" ({hidden} hidden by search)"
+        self.fw_selection.setText(f"{count}  ·  {format_size(total_bytes)} of images")
+        if missing:
+            detail = f"{missing} selected partition(s) have no listed image."
+        elif not self.scatter_info:
+            detail = "Load a firmware package to review its images."
+        elif not has_images:
+            detail = "No images found. Check that the firmware is fully extracted."
+        elif not self.engine.is_connected:
+            detail = "Connect a phone to flash the selected images."
+        else:
+            detail = "Review the selection and slot options before flashing."
+        self.lbl_fw_status.setText(detail)
+        self.btn_sc_all.setEnabled(has_images)
+        self.btn_sc_none.setEnabled(bool(selected))
 
     def _scatter_select_all(self):
-        if not self.scatter_info:
-            return
-        for row, sp in enumerate(self.scatter_info.partitions):
-            chk_item = self.scatter_table.item(row, 0)
-            if chk_item and sp.file_exists:
-                chk_item.setCheckState(Qt.Checked)
+        with QSignalBlocker(self.scatter_table):
+            for row in range(self.scatter_table.rowCount()):
+                check = self.scatter_table.item(row, 0)
+                size = self.scatter_table.item(row, 3)
+                if check and size and size.data(Qt.UserRole) is not None:
+                    check.setCheckState(Qt.Checked)
+        self._update_firmware_summary()
 
     def _scatter_select_none(self):
-        for row in range(self.scatter_table.rowCount()):
-            chk_item = self.scatter_table.item(row, 0)
-            if chk_item:
-                chk_item.setCheckState(Qt.Unchecked)
+        with QSignalBlocker(self.scatter_table):
+            for row in range(self.scatter_table.rowCount()):
+                chk_item = self.scatter_table.item(row, 0)
+                if chk_item:
+                    chk_item.setCheckState(Qt.Unchecked)
+        self._update_firmware_summary()
+
 
     def _on_flash_both_slots_toggled(self, checked: bool):
         if checked and self.chk_invert_slot.isChecked():
@@ -833,68 +909,74 @@ class MainWindow(QMainWindow):
 
         downloadable_count = 0
 
-        for row, sp in enumerate(self.scatter_info.partitions):
-            p_name = sp.name.lower()
-            chk_item = self.scatter_table.item(row, 0)
-            file_item = self.scatter_table.item(row, 2)
-            size_item = self.scatter_table.item(row, 3)
-            stat_item = self.scatter_table.item(row, 4)
-            if not chk_item or not file_item or not size_item or not stat_item:
-                continue
+        with QSignalBlocker(self.scatter_table):
+            for row, sp in enumerate(self.scatter_info.partitions):
+                p_name = sp.name.lower()
+                chk_item = self.scatter_table.item(row, 0)
+                file_item = self.scatter_table.item(row, 2)
+                size_item = self.scatter_table.item(row, 3)
+                stat_item = self.scatter_table.item(row, 4)
+                if not chk_item or not file_item or not size_item or not stat_item:
+                    continue
 
-            is_slot_a = p_name.endswith("_a") or p_name == "preloader_a"
-            is_slot_b = p_name.endswith("_b") or p_name == "preloader_b"
-            base_name = p_name[:-2] if (p_name.endswith("_a") or p_name.endswith("_b")) else p_name
-            if p_name in ["preloader_a", "preloader_b"]:
-                base_name = "preloader"
+                is_slot_a = p_name.endswith("_a") or p_name == "preloader_a"
+                is_slot_b = p_name.endswith("_b") or p_name == "preloader_b"
+                base_name = p_name[:-2] if (p_name.endswith("_a") or p_name.endswith("_b")) else p_name
+                if p_name in ["preloader_a", "preloader_b"]:
+                    base_name = "preloader"
 
-            if is_slot_b and base_name in base_images:
-                source_sp = base_images[base_name]
-                if flash_both:
-                    chk_item.setCheckState(Qt.Checked)
-                    file_item.setText(source_sp.file_name)
-                    size_item.setText(source_sp.human_size)
-                    stat_item.setText("● Loaded (Slot B)")
-                    stat_item.setForeground(QColor("#F2F2F2"))
-                    downloadable_count += 1
-                elif invert_slot:
-                    chk_item.setCheckState(Qt.Checked)
-                    file_item.setText(source_sp.file_name)
-                    size_item.setText(source_sp.human_size)
-                    stat_item.setText("● Loaded (Slot B)")
-                    stat_item.setForeground(QColor("#F2F2F2"))
-                    downloadable_count += 1
+                if is_slot_b and base_name in base_images:
+                    source_sp = base_images[base_name]
+                    if flash_both:
+                        chk_item.setCheckState(Qt.Checked)
+                        file_item.setText(source_sp.file_name)
+                        size_item.setText(source_sp.human_size)
+                        size_item.setData(Qt.UserRole, source_sp.file_size_bytes)
+                        stat_item.setText("● Loaded (Slot B)")
+                        stat_item.setForeground(QColor("#F2F2F2"))
+                        downloadable_count += 1
+                    elif invert_slot:
+                        chk_item.setCheckState(Qt.Checked)
+                        file_item.setText(source_sp.file_name)
+                        size_item.setText(source_sp.human_size)
+                        size_item.setData(Qt.UserRole, source_sp.file_size_bytes)
+                        stat_item.setText("● Loaded (Slot B)")
+                        stat_item.setForeground(QColor("#F2F2F2"))
+                        downloadable_count += 1
+                    else:
+                        chk_item.setCheckState(Qt.Unchecked)
+                        file_item.setText("NONE" if sp.file_name.upper() == "NONE" else sp.file_name)
+                        size_item.setText("0 B" if sp.file_name.upper() == "NONE" else sp.human_size)
+                        size_item.setData(Qt.UserRole, None)
+                        stat_item.setText("○ Skipped")
+                        stat_item.setForeground(QColor("#8C8C8C"))
+
+                elif is_slot_a and base_name in base_images:
+                    source_sp = base_images[base_name]
+                    if invert_slot:
+                        chk_item.setCheckState(Qt.Unchecked)
+                        file_item.setText("NONE")
+                        size_item.setText("0 B")
+                        size_item.setData(Qt.UserRole, None)
+                        stat_item.setText("○ Skipped (Inverted)")
+                        stat_item.setForeground(QColor("#8C8C8C"))
+                    else:
+                        chk_item.setCheckState(Qt.Checked)
+                        file_item.setText(source_sp.file_name)
+                        size_item.setText(source_sp.human_size)
+                        size_item.setData(Qt.UserRole, source_sp.file_size_bytes)
+                        stat_item.setText("● Loaded")
+                        stat_item.setForeground(QColor("#F2F2F2"))
+                        downloadable_count += 1
+
                 else:
-                    chk_item.setCheckState(Qt.Unchecked)
-                    file_item.setText("NONE" if sp.file_name.upper() == "NONE" else sp.file_name)
-                    size_item.setText("0 B" if sp.file_name.upper() == "NONE" else sp.human_size)
-                    stat_item.setText("○ Skipped")
-                    stat_item.setForeground(QColor("#8C8C8C"))
+                    if sp.file_exists:
+                        chk_item.setCheckState(Qt.Checked)
+                        downloadable_count += 1
 
-            elif is_slot_a and base_name in base_images:
-                source_sp = base_images[base_name]
-                if invert_slot:
-                    chk_item.setCheckState(Qt.Unchecked)
-                    file_item.setText("NONE")
-                    size_item.setText("0 B")
-                    stat_item.setText("○ Skipped (Inverted)")
-                    stat_item.setForeground(QColor("#8C8C8C"))
-                else:
-                    chk_item.setCheckState(Qt.Checked)
-                    file_item.setText(source_sp.file_name)
-                    size_item.setText(source_sp.human_size)
-                    stat_item.setText("● Loaded")
-                    stat_item.setForeground(QColor("#F2F2F2"))
-                    downloadable_count += 1
-
-            else:
-                if sp.file_exists:
-                    chk_item.setCheckState(Qt.Checked)
-                    downloadable_count += 1
-
-        self.btn_flash_firmware.setEnabled(downloadable_count > 0)
+        self.btn_flash_firmware.setEnabled(self.engine.is_connected and downloadable_count > 0)
         self.lbl_sc_count.setText(f"Images Found: {downloadable_count} / {len(self.scatter_info.partitions)}")
-        self.lbl_fw_status.setText(f"Scatter loaded: {downloadable_count} partition(s) ready for flashing.")
+        self._filter_scatter_table(self.edit_sc_search.text())
 
     def _clear_scatter(self):
         self.scatter_info = None
@@ -911,7 +993,8 @@ class MainWindow(QMainWindow):
         self.lbl_sc_storage.setText("Storage: -")
         self.lbl_sc_count.setText("Images Found: 0")
         self.btn_flash_firmware.setEnabled(False)
-        self.lbl_fw_status.setText("Scatter unloaded. All partition ticks cleared.")
+        self.edit_sc_search.clear()
+        self._filter_scatter_table("")
         self.part_table.reset_scatter_mapping()
 
     def _start_firmware_flash(self):
