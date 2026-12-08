@@ -18,11 +18,18 @@ MTK Preloader Flash tool for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, a
 
 ## Requirements, Download and Installation
 
-- A supported phone (`gold`/`iron`) that can enter MediaTek Preloader mode, a data-capable USB cable, and a Windows or Linux desktop.
+- A supported phone (`gold`/`iron`) that can enter MediaTek Preloader mode, a data-capable USB cable, and a Windows, Linux, or macOS computer.
 - For firmware flashing, the **official** FASTBOOT ROM Package distributed by Xiaomi.
 - The USB drivers or permissions described below.
 
-**Download** `GoldFlashTool.exe` for Windows or `GoldFlashTool-x86_64.AppImage` for 64-bit Linux from [GitHub Releases](https://github.com/ayusc/gold_flash_tool/releases/latest).
+**Download** the build for your system from [GitHub Releases](https://github.com/ayusc/gold_flash_tool/releases/latest).
+
+| Platform | Release asset name |
+| --- | --- |
+| Windows | `GoldFlashTool.exe` |
+| Linux (x86-64) | `GoldFlashTool-x86_64.AppImage` |
+| macOS (Apple silicon) | `GoldFlashTool-macOS-arm64.dmg` |
+| macOS (Intel) | `GoldFlashTool-macOS-x86_64.dmg` |
 
 ### Windows USB drivers
 
@@ -48,6 +55,13 @@ chmod +x GoldFlashTool-x86_64.AppImage
 ./GoldFlashTool-x86_64.AppImage
 ```
 
+### macOS installation and USB access
+
+1. Open the DMG for your Mac and drag **GoldFlashTool.app** into **Applications**.
+2. Launch **GoldFlashTool** from **Applications**. If macOS can't verify the developer, see [Apple's guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
+3. Connect the phone using the steps below. On Apple silicon Mac laptops, unlock the Mac and approve the USB accessory if prompted. [Apple's USB accessory guidance](https://support.apple.com/en-us/102282)
+
+The macOS app bundle includes `libusb` and can fall back to a `/dev/cu.usbmodem*` serial port when macOS exposes one. If Console reports that the port is busy, close other apps using the phone's USB or serial connection, then reconnect it.
 
 ### Run from source
 
@@ -69,6 +83,15 @@ python3.12 -m venv .venv
 .venv/bin/python app.py
 ```
 
+**macOS**
+
+```bash
+brew install libusb
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python app.py
+```
+
 ## Connect a phone
 
 1. Unplug the USB cable and power the phone off completely.
@@ -76,7 +99,7 @@ python3.12 -m venv .venv
 3. Plug the phone in without holding any buttons. Wait for **Connected** to appear in the header.
 4. Open **Partitions** to review the detected GPT or **Firmware** to load and review a scatter package.
 
-If the phone is detected but the connection fails, check the **Console** for the full error. Check the Windows driver setup or Linux udev rule if the error mentions USB access. If detection is intermittent, try a different data cable or a direct USB port.
+If the phone is detected but the connection fails, check the **Console** for the full error. If it mentions USB access, check the USB setup for your operating system above. If detection is intermittent, try a different data cable or a direct USB port.
 
 ## Credits
 
