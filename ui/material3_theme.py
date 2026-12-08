@@ -1,27 +1,22 @@
-from core.paths import get_asset_path
-
-_checked_icon = get_asset_path("checkbox_checked.png").replace("\\", "/")
-_unchecked_icon = get_asset_path("checkbox_unchecked.png").replace("\\", "/")
-
 M3_PALETTE = {
-    "primary": "#E5A93C",
-    "on_primary": "#1E1400",
-    "primary_hover": "#F5B84B",
-    "primary_container": "#33240A",
-    "on_primary_container": "#FFDFA0",
-    "surface": "#101216",
-    "surface_card": "#181B22",
-    "surface_high": "#222630",
-    "surface_highest": "#2C313E",
-    "outline": "#363B48",
-    "outline_light": "#454B5C",
-    "text_primary": "#F0F2F6",
-    "text_secondary": "#A0A7B8",
-    "text_tertiary": "#6C7282",
-    "success": "#10B981",
-    "warning": "#F59E0B",
-    "error": "#EF4444",
-    "info": "#3B82F6",
+    "primary": "#F2F2F2",
+    "on_primary": "#101010",
+    "primary_hover": "#FFFFFF",
+    "primary_container": "#252525",
+    "on_primary_container": "#FAFAFA",
+    "surface": "#000000",
+    "surface_card": "#101010",
+    "surface_high": "#181818",
+    "surface_highest": "#242424",
+    "outline": "#303030",
+    "outline_light": "#555555",
+    "text_primary": "#F2F2F2",
+    "text_secondary": "#B8B8B8",
+    "text_tertiary": "#8C8C8C",
+    "success": "#F2F2F2",
+    "warning": "#D0D0D0",
+    "error": "#FFFFFF",
+    "info": "#DADADA",
 }
 
 MATERIAL3_STYLE = f"""
@@ -31,62 +26,110 @@ QMainWindow {{
 }}
 
 QWidget {{
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif;
     color: {M3_PALETTE["text_primary"]};
 }}
 
-/* Top App Bar & Header */
+QFrame#HeaderFrame, QFrame#FooterFrame {{
+    background: {M3_PALETTE["surface_card"]};
+}}
+
 QFrame#HeaderFrame {{
-    background-color: {M3_PALETTE["surface_card"]};
     border-bottom: 1px solid {M3_PALETTE["outline"]};
-    padding: 12px 24px;
 }}
 
-/* Cards & Frames */
-QFrame.Card {{
-    background-color: {M3_PALETTE["surface_card"]};
-    border: 1px solid {M3_PALETTE["outline"]};
-    border-radius: 12px;
+QFrame#FooterFrame {{
+    border-top: 1px solid {M3_PALETTE["outline"]};
 }}
 
-QFrame.Card:hover {{
-    border: 1px solid {M3_PALETTE["outline_light"]};
+QLabel#AppTitle {{
+    font-size: 21px;
+    font-weight: 700;
 }}
 
-QFrame.ElevatedCard {{
-    background-color: {M3_PALETTE["surface_high"]};
-    border: 1px solid {M3_PALETTE["outline"]};
-    border-radius: 12px;
-}}
-
-/* Tab Widget Material 3 Styling */
-QTabWidget::pane {{
-    border: none;
-    background-color: {M3_PALETTE["surface"]};
-    padding: 16px 20px;
-}}
-
-QTabBar::tab {{
-    background: transparent;
+QLabel.Muted {{
     color: {M3_PALETTE["text_secondary"]};
     font-size: 13px;
-    font-weight: 600;
-    padding: 10px 22px;
-    margin-right: 8px;
-    border-bottom: 3px solid transparent;
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
 }}
 
-QTabBar::tab:hover {{
-    color: {M3_PALETTE["text_primary"]};
-    background-color: rgba(229, 169, 60, 0.08);
+QLabel.SectionTitle {{
+    font-size: 16px;
+    font-weight: 700;
 }}
 
-QTabBar::tab:selected {{
+QFrame#M3CardFrame, QFrame#ActionCardFrame {{
+    background: {M3_PALETTE["surface_card"]};
+    border: 1px solid {M3_PALETTE["outline"]};
+    border-radius: 12px;
+}}
+
+QFrame#M3CardFrame.ConnectionCard {{
+    background: {M3_PALETTE["surface_card"]};
+    border-color: {M3_PALETTE["outline_light"]};
+}}
+
+QLabel#ConnectionMode {{
     color: {M3_PALETTE["primary"]};
-    border-bottom: 3px solid {M3_PALETTE["primary"]};
-    background-color: rgba(229, 169, 60, 0.12);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}}
+
+QLabel#ConnectionTitle {{
+    font-size: 29px;
+    font-weight: 700;
+}}
+
+QFrame#Sidebar {{
+    background: #080808;
+    border-right: 1px solid {M3_PALETTE["outline"]};
+}}
+
+QLabel#NavigationLabel, QLabel#NavigationHint {{
+    color: {M3_PALETTE["text_secondary"]};
+    padding: 0 6px;
+    font-size: 11px;
+}}
+
+QLabel#NavigationLabel {{
+    font-weight: 700;
+    letter-spacing: 1px;
+}}
+
+QLabel.PageTitle {{
+    font-size: 23px;
+    font-weight: 700;
+}}
+
+QListWidget#SectionNavigation {{
+    background: transparent;
+    border: none;
+    outline: none;
+    font-size: 13px;
+    font-weight: 600;
+}}
+
+QListWidget#SectionNavigation::item {{
+    color: {M3_PALETTE["text_secondary"]};
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    padding: 9px 10px;
+}}
+
+QListWidget#SectionNavigation::item:hover {{
+    background: {M3_PALETTE["surface_high"]};
+    color: {M3_PALETTE["text_primary"]};
+}}
+
+QListWidget#SectionNavigation::item:selected {{
+    background: {M3_PALETTE["primary_container"]};
+    color: {M3_PALETTE["on_primary_container"]};
+    border-left-color: {M3_PALETTE["primary"]};
+}}
+
+QListWidget#SectionNavigation::item:selected:active:focus {{
+    border-color: {M3_PALETTE["primary"]};
 }}
 
 /* Buttons */
@@ -105,21 +148,25 @@ QPushButton:hover {{
     border-color: {M3_PALETTE["primary"]};
 }}
 
+QPushButton:focus, QTableWidget:focus, QPlainTextEdit:focus {{
+    border-color: {M3_PALETTE["primary"]};
+}}
+
 QPushButton:pressed {{
     background-color: {M3_PALETTE["primary_container"]};
 }}
 
 QPushButton:disabled {{
-    background-color: rgba(34, 38, 48, 0.5);
+    background-color: #111111;
     color: {M3_PALETTE["text_tertiary"]};
     border-color: {M3_PALETTE["outline"]};
 }}
 
-/* Primary Gold Action Button */
+/* Primary action */
 QPushButton.PrimaryButton {{
     background-color: {M3_PALETTE["primary"]};
     color: {M3_PALETTE["on_primary"]};
-    border: none;
+    border: 1px solid transparent;
     border-radius: 8px;
     padding: 10px 24px;
     font-weight: 700;
@@ -130,27 +177,67 @@ QPushButton.PrimaryButton:hover {{
     background-color: {M3_PALETTE["primary_hover"]};
 }}
 
+QPushButton.PrimaryButton:focus {{
+    border: 2px dashed {M3_PALETTE["on_primary"]};
+}}
+
 QPushButton.PrimaryButton:pressed {{
-    background-color: #D49B30;
+    background-color: #CCCCCC;
 }}
 
 QPushButton.PrimaryButton:disabled {{
-    background-color: #4A3E26;
-    color: #7E7462;
+    background-color: #222222;
+    color: #999999;
 }}
 
 /* Danger Button */
 QPushButton.DangerButton {{
-    background-color: rgba(239, 68, 68, 0.15);
-    color: #F87171;
-    border: 1px solid rgba(239, 68, 68, 0.4);
+    background-color: transparent;
+    color: {M3_PALETTE["text_primary"]};
+    border: 1px solid #666666;
     border-radius: 8px;
     font-weight: 600;
 }}
 
-QPushButton.DangerButton:hover {{
-    background-color: rgba(239, 68, 68, 0.25);
-    border-color: #EF4444;
+QPushButton.DangerButton:disabled {{
+    background: {M3_PALETTE["surface_card"]};
+    color: {M3_PALETTE["text_tertiary"]};
+    border-color: {M3_PALETTE["outline"]};
+}}
+
+QPushButton.DangerButton:hover:enabled {{
+    background-color: #292929;
+    border-color: {M3_PALETTE["outline_light"]};
+}}
+
+QCheckBox {{
+    border: 1px solid transparent;
+    border-radius: 4px;
+}}
+
+QCheckBox:focus {{
+    border-color: {M3_PALETTE["primary"]};
+}}
+
+QCheckBox::indicator, QTableView::indicator {{
+    width: 12px;
+    height: 12px;
+    border: 1px solid {M3_PALETTE["text_tertiary"]};
+    border-radius: 3px;
+    background: {M3_PALETTE["surface"]};
+}}
+
+QCheckBox::indicator:checked, QTableView::indicator:checked {{
+    background: {M3_PALETTE["primary"]};
+    border-color: {M3_PALETTE["primary"]};
+}}
+
+QCheckBox::indicator:disabled, QTableView::indicator:disabled {{
+    border-color: {M3_PALETTE["outline_light"]};
+}}
+
+QCheckBox::indicator:checked:disabled, QTableView::indicator:checked:disabled {{
+    background: {M3_PALETTE["outline_light"]};
 }}
 
 /* Input Fields */
@@ -172,38 +259,38 @@ QLineEdit:focus {{
 
 /* Table Widget */
 QTableWidget, QTableView {{
-    background-color: #181B22;
-    alternate-background-color: #1F232C;
-    gridline-color: #2D3340;
-    color: #F0F2F6;
-    border: 1px solid #363B48;
+    background-color: {M3_PALETTE["surface_card"]};
+    alternate-background-color: {M3_PALETTE["surface_high"]};
+    gridline-color: {M3_PALETTE["outline"]};
+    color: {M3_PALETTE["text_primary"]};
+    border: 1px solid {M3_PALETTE["outline"]};
     border-radius: 10px;
-    selection-background-color: rgba(229, 169, 60, 0.25);
-    selection-color: #E5A93C;
+    selection-background-color: #333333;
+    selection-color: {M3_PALETTE["primary"]};
     font-size: 12px;
 }}
 
 QTableWidget::item, QTableView::item {{
-    background-color: #181B22;
-    color: #F0F2F6;
+    background-color: {M3_PALETTE["surface_card"]};
+    color: {M3_PALETTE["text_primary"]};
     padding: 6px 10px;
     border: none;
-    border-bottom: 1px solid rgba(54, 59, 72, 0.4);
+    border-bottom: 1px solid #202020;
 }}
 
 QTableWidget::item:alternate, QTableView::item:alternate {{
-    background-color: #1F232C;
-    color: #F0F2F6;
+    background-color: {M3_PALETTE["surface_high"]};
+    color: {M3_PALETTE["text_primary"]};
 }}
 
 QTableWidget::item:disabled {{
-    color: #717888;
-    background-color: #181B22;
+    color: {M3_PALETTE["text_tertiary"]};
+    background-color: {M3_PALETTE["surface_card"]};
 }}
 
 QTableWidget::item:selected {{
-    background-color: rgba(229, 169, 60, 0.25);
-    color: #E5A93C;
+    background-color: #333333;
+    color: {M3_PALETTE["primary"]};
 }}
 
 QHeaderView::section {{
@@ -220,8 +307,8 @@ QHeaderView::section {{
 
 /* Console / Log Terminal */
 QPlainTextEdit, QTextEdit {{
-    background-color: #0A0C0E;
-    color: #D1D5DB;
+    background-color: {M3_PALETTE["surface"]};
+    color: {M3_PALETTE["text_secondary"]};
     border: 1px solid {M3_PALETTE["outline"]};
     border-radius: 8px;
     font-family: "JetBrains Mono", "Fira Code", "Courier New", monospace;
@@ -230,22 +317,15 @@ QPlainTextEdit, QTextEdit {{
     line-height: 1.4;
 }}
 
-/* Progress Bar (High-visibility with percentage text like mtkclient) */
-QProgressBar {{
-    border: 1px solid #363B48;
-    background-color: #14171E;
-    border-radius: 8px;
-    height: 22px;
-    text-align: center;
-    color: #F0F2F6;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
+QProgressBar#TransferProgress {{
+    background: {M3_PALETTE["surface_highest"]};
+    border: none;
+    border-radius: 3px;
 }}
 
-QProgressBar::chunk {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #E5A93C, stop:1 #FBD38D);
-    border-radius: 7px;
+QProgressBar#TransferProgress::chunk {{
+    background: {M3_PALETTE["primary"]};
+    border-radius: 3px;
 }}
 
 /* ScrollBars */
@@ -299,66 +379,24 @@ QToolTip {{
     font-size: 12px;
 }}
 
-/* Status Pills */
-QLabel.PillConnected {{
-    background-color: rgba(16, 185, 129, 0.15);
-    color: #34D399;
-    border: 1px solid rgba(16, 185, 129, 0.4);
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-weight: 700;
-    font-size: 11px;
-}}
-
-QLabel.PillDisconnected {{
-    background-color: rgba(239, 68, 68, 0.15);
-    color: #F87171;
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-weight: 700;
-    font-size: 11px;
-}}
-
-QLabel.PillBusy {{
-    background-color: rgba(245, 158, 11, 0.15);
-    color: #FBBF24;
-    border: 1px solid rgba(245, 158, 11, 0.4);
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-weight: 700;
-    font-size: 11px;
-}}
-
-QLabel.AuthorBadge {{
-    background-color: rgba(229, 169, 60, 0.12);
-    color: {M3_PALETTE["primary"]};
-    border: 1px solid rgba(229, 169, 60, 0.35);
-    border-radius: 12px;
-    padding: 4px 14px;
-    font-weight: 700;
-    font-size: 11px;
-    letter-spacing: 0.5px;
-}}
-
 /* Dialogs & Message Boxes (Material 3 Dark Theme) */
 QDialog, QMessageBox {{
-    background-color: #181B22;
-    color: #F0F2F6;
-    border: 1px solid #363B48;
+    background-color: {M3_PALETTE["surface_card"]};
+    color: {M3_PALETTE["text_primary"]};
+    border: 1px solid {M3_PALETTE["outline"]};
 }}
 
 QDialog QLabel, QMessageBox QLabel {{
-    color: #F0F2F6;
+    color: {M3_PALETTE["text_primary"]};
     background-color: transparent;
     font-size: 13px;
     font-weight: 500;
 }}
 
 QDialog QPushButton, QMessageBox QPushButton {{
-    background-color: #222630;
-    color: #F0F2F6;
-    border: 1px solid #363B48;
+    background-color: {M3_PALETTE["surface_high"]};
+    color: {M3_PALETTE["text_primary"]};
+    border: 1px solid {M3_PALETTE["outline"]};
     border-radius: 6px;
     padding: 6px 18px;
     min-width: 80px;
@@ -367,22 +405,9 @@ QDialog QPushButton, QMessageBox QPushButton {{
 }}
 
 QDialog QPushButton:hover, QMessageBox QPushButton:hover {{
-    background-color: #E5A93C;
-    color: #1E1400;
-    border-color: #E5A93C;
+    background-color: {M3_PALETTE["primary"]};
+    color: {M3_PALETTE["on_primary"]};
+    border-color: {M3_PALETTE["primary"]};
 }}
 
-/* Checkbox Indicators */
-QTableWidget::indicator, QTableView::indicator, QCheckBox::indicator {{
-    width: 20px;
-    height: 20px;
-}}
-
-QTableWidget::indicator:checked, QTableView::indicator:checked, QCheckBox::indicator:checked {{
-    image: url("{_checked_icon}");
-}}
-
-QTableWidget::indicator:unchecked, QTableView::indicator:unchecked, QCheckBox::indicator:unchecked {{
-    image: url("{_unchecked_icon}");
-}}
 """

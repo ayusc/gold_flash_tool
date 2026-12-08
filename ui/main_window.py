@@ -6,20 +6,20 @@ from typing import List, Dict, Optional, Any
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTabWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
+    QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
     QDialog, QApplication
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot
-from PySide6.QtGui import QIcon, QFont, QColor
+from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut
 
 from core.engine import GoldEngine
 from core.device_info import PartitionInfo, DeviceInfo
-from core.paths import get_asset_path
+from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
-from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE, _checked_icon, _unchecked_icon
-from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal
+from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, monochrome_icon
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
 
@@ -138,9 +138,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(960, 660)
         self.setStyleSheet(MATERIAL3_STYLE)
 
-        icon_path = get_asset_path("icon.png")
-        if os.path.exists(icon_path):
-            self.setWindowIcon(QIcon(icon_path))
+        self.brand_icon = monochrome_icon("icon.png")
+        if not self.brand_icon.isNull():
+            self.setWindowIcon(QIcon(self.brand_icon))
 
         self.engine = GoldEngine()
         self.worker: Optional[WorkerThread] = None
@@ -164,57 +164,29 @@ class MainWindow(QMainWindow):
         header_layout.setContentsMargins(20, 14, 20, 14)
         header_layout.setSpacing(16)
 
+        brand_icon = QLabel()
+        brand_icon.setPixmap(self.brand_icon.scaled(
+            42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        ))
+        header_layout.addWidget(brand_icon)
+
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
 
-        app_title = QLabel("⚡ GOLD FLASH TOOL")
-        app_title.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {M3_PALETTE['primary']}; letter-spacing: 0.5px;")
+        app_title = QLabel("Gold Flash Tool")
+        app_title.setObjectName("AppTitle")
         title_box.addWidget(app_title)
 
-        self.app_sub = QLabel("Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo (gold / iron)")
-        self.app_sub.setStyleSheet(f"font-size: 12px; color: {M3_PALETTE['text_secondary']};")
+        self.app_sub = QLabel("Redmi Note 13 5G / 13R Pro / POCO X6 Neo")
+        self.app_sub.setProperty("class", "Muted")
         title_box.addWidget(self.app_sub)
 
         header_layout.addLayout(title_box)
         header_layout.addStretch()
 
-        author_badge = QLabel("Created by Ayus")
-        author_badge.setStyleSheet(f"""
-            background-color: rgba(229, 169, 60, 0.12);
-            color: {M3_PALETTE["primary"]};
-            border: 1px solid rgba(229, 169, 60, 0.4);
-            border-radius: 12px;
-            padding: 5px 14px;
-            font-weight: 700;
-            font-size: 11px;
-            letter-spacing: 0.5px;
-        """)
-        header_layout.addWidget(author_badge)
-
-        self.btn_check_updates = QPushButton("Check for Updates")
+        self.btn_check_updates = QPushButton("Check for updates")
         self.btn_check_updates.setCursor(Qt.PointingHandCursor)
         self.btn_check_updates.clicked.connect(self._check_for_updates)
-        self.btn_check_updates.setStyleSheet(f"""
-            QPushButton {{
-                background-color: rgba(229, 169, 60, 0.12);
-                color: {M3_PALETTE["primary"]};
-                border: 1px solid rgba(229, 169, 60, 0.4);
-                border-radius: 12px;
-                padding: 5px 14px;
-                font-weight: 700;
-                font-size: 11px;
-                letter-spacing: 0.5px;
-            }}
-            QPushButton:hover {{
-                background-color: {M3_PALETTE["primary"]};
-                color: #1E1400;
-                border-color: {M3_PALETTE["primary"]};
-            }}
-            QPushButton:disabled {{
-                opacity: 0.6;
-                color: {M3_PALETTE["text_secondary"]};
-            }}
-        """)
         header_layout.addWidget(self.btn_check_updates)
 
         self.status_badge = StatusBadge()
@@ -222,87 +194,141 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(header_frame)
 
-        self.tabs = QTabWidget()
+        workspace = QHBoxLayout()
+        workspace.setContentsMargins(0, 0, 0, 0)
+        workspace.setSpacing(0)
 
-        tab_dashboard = self._build_dashboard_tab()
-        self.tabs.addTab(tab_dashboard, "📱  Device Connection")
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(164)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(12, 20, 12, 16)
+        sidebar_layout.setSpacing(12)
 
-        tab_firmware = self._build_firmware_tab()
-        self.tabs.addTab(tab_firmware, "📦  Flash Firmware")
+        nav_label = QLabel("Workspace")
+        nav_label.setObjectName("NavigationLabel")
+        sidebar_layout.addWidget(nav_label)
 
-        tab_partitions = self._build_partitions_tab()
-        self.tabs.addTab(tab_partitions, "💾  Partition Manager")
+        self.navigation = QListWidget()
+        self.navigation.setObjectName("SectionNavigation")
+        self.navigation.setAccessibleName("Workspace sections")
+        self.navigation.setUniformItemSizes(True)
+        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.navigation.setSpacing(3)
+        sidebar_layout.addWidget(self.navigation, stretch=1)
 
-        tab_quick = self._build_quick_tools_tab()
-        self.tabs.addTab(tab_quick, "⚡  Quick Tools")
+        keys = QLabel("↑ ↓  Choose section\nTab  Move to controls\nCtrl+1–5  Switch section")
+        keys.setObjectName("NavigationHint")
+        keys.setWordWrap(True)
+        sidebar_layout.addWidget(keys)
+        workspace.addWidget(sidebar)
 
-        tab_logs = self._build_logs_tab()
-        self.tabs.addTab(tab_logs, "📜  Live Console")
+        self.pages = QStackedWidget()
+        sections = (
+            ("Device", self._build_dashboard_tab),
+            ("Firmware", self._build_firmware_tab),
+            ("Partitions", self._build_partitions_tab),
+            ("Quick tools", self._build_quick_tools_tab),
+            ("Console", self._build_logs_tab),
+        )
+        for index, (label, build_page) in enumerate(sections):
+            self.pages.addWidget(build_page())
+            self.navigation.addItem(label)
+            self.navigation.item(index).setToolTip(f"{label} (Ctrl+{index + 1})")
+            shortcut = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
+            shortcut.activated.connect(lambda row=index: self._select_section(row))
 
-        main_layout.addWidget(self.tabs, stretch=1)
+        self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.navigation.setCurrentRow(0)
+        workspace.addWidget(self.pages, stretch=1)
+        main_layout.addLayout(workspace, stretch=1)
 
         bottom_frame = QFrame()
-        bottom_frame.setStyleSheet(f"background-color: {M3_PALETTE['surface_card']}; border-top: 1px solid {M3_PALETTE['outline']}; padding: 8px 16px;")
+        bottom_frame.setObjectName("FooterFrame")
         bottom_layout = QHBoxLayout(bottom_frame)
-        bottom_layout.setContentsMargins(14, 8, 14, 8)
-        bottom_layout.setSpacing(16)
+        bottom_layout.setContentsMargins(24, 10, 24, 10)
+        bottom_layout.setSpacing(12)
 
         self.status_label = QLabel("Ready • Waiting for device")
-        self.status_label.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px; font-weight: 500;")
-        bottom_layout.addWidget(self.status_label, stretch=2)
+        self.status_label.setProperty("class", "Muted")
+        self.status_label.setMinimumWidth(0)
+        self.status_label.setWordWrap(True)
+        bottom_layout.addWidget(self.status_label, stretch=1)
 
         self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("TransferProgress")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(True)
-        self.progress_bar.setFormat("%p%")
-        self.progress_bar.setFixedHeight(22)
-        bottom_layout.addWidget(self.progress_bar, stretch=3)
+        self.progress_bar.setFixedWidth(120)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(7)
+        bottom_layout.addWidget(self.progress_bar)
+
+        self.progress_label = QLabel("0%")
+        self.progress_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.progress_label.setMinimumWidth(self.progress_label.fontMetrics().horizontalAdvance("100%"))
+        bottom_layout.addWidget(self.progress_label)
+        self.progress_bar.valueChanged.connect(self._update_progress_label)
+
+        version = QLabel(f"v{APP_VERSION}  ·  Ayus")
+        version.setProperty("class", "Muted")
+        bottom_layout.addSpacing(12)
+        bottom_layout.addWidget(version)
 
         main_layout.addWidget(bottom_frame)
+        self.navigation.setFocus()
+
+    def _select_section(self, row: int):
+        self.navigation.setCurrentRow(row)
+        self.navigation.setFocus(Qt.ShortcutFocusReason)
 
     def _build_dashboard_tab(self) -> QWidget:
         widget = QWidget()
-        layout = QHBoxLayout(widget)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(16)
 
-        left_col = QVBoxLayout()
-        left_col.setSpacing(16)
+        connection = M3Card()
+        connection.setProperty("class", "ConnectionCard")
+        content = QHBoxLayout()
+        content.setSpacing(24)
 
-        conn_card = M3Card("Device Connection", "Connect via native Preloader USB VCOM mode")
+        intro = QVBoxLayout()
+        intro.setSpacing(8)
+        mode = QLabel("PRELOADER USB")
+        mode.setObjectName("ConnectionMode")
+        intro.addWidget(mode)
 
-        self.btn_connect = QPushButton("⚡  Connect Phone")
+        title = QLabel("Device connection")
+        title.setObjectName("ConnectionTitle")
+        intro.addWidget(title)
+
+        hint = QLabel("Power off the phone, select Connect phone, then plug in the USB cable without holding any buttons.")
+        hint.setWordWrap(True)
+        hint.setProperty("class", "Muted")
+        intro.addWidget(hint)
+        content.addLayout(intro, stretch=1)
+
+        actions = QVBoxLayout()
+        actions.setSpacing(8)
+        self.btn_connect = QPushButton("Connect phone")
         self.btn_connect.setProperty("class", "PrimaryButton")
-        self.btn_connect.setFixedHeight(44)
+        self.btn_connect.setFixedHeight(42)
         self.btn_connect.clicked.connect(self._start_connection)
-        conn_card.add_widget(self.btn_connect)
+        actions.addWidget(self.btn_connect)
 
-        self.btn_abort = QPushButton("Disconnect Phone")
+        self.btn_abort = QPushButton("Disconnect phone")
         self.btn_abort.setEnabled(False)
         self.btn_abort.clicked.connect(self._abort_operation)
-        conn_card.add_widget(self.btn_abort)
+        actions.addWidget(self.btn_abort)
+        content.addLayout(actions)
 
-        hint_lbl = QLabel(
-            "Instructions:\n"
-            "1. Power off device completely.\n"
-            "2. Click 'Connect Phone' above.\n"
-            "3. Plug USB cable into phone WITHOUT pressing any buttons."
-        )
-        hint_lbl.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px; line-height: 1.5;")
-        hint_lbl.setWordWrap(True)
-        conn_card.add_widget(hint_lbl)
+        connection.add_layout(content)
+        layout.addWidget(connection)
 
-        left_col.addWidget(conn_card)
-
-        left_col.addStretch()
-
-        layout.addLayout(left_col, stretch=1)
-
-        right_col = QVBoxLayout()
-        right_col.setSpacing(16)
-
-        self.hw_card = M3Card("Hardware Specifications")
+        details = QHBoxLayout()
+        details.setSpacing(16)
+        self.hw_card = M3Card("Hardware")
         self.row_cpu = InfoRow("CPU Type", "-")
         self.row_hwcode = InfoRow("HW Code / Subcode", "-")
         self.row_hwver = InfoRow("HW Version / SW Version", "-")
@@ -316,9 +342,9 @@ class MainWindow(QMainWindow):
         self.hw_card.add_widget(self.row_sec)
         self.hw_card.add_widget(self.row_sla)
         self.hw_card.add_widget(self.row_protocol)
-        right_col.addWidget(self.hw_card)
+        details.addWidget(self.hw_card, stretch=1)
 
-        self.storage_card = M3Card("Storage Configuration")
+        self.storage_card = M3Card("Storage")
         self.row_st_type = InfoRow("Storage Type", "-")
         self.row_st_vendor = InfoRow("Vendor ID / Name", "-")
         self.row_st_id = InfoRow("UFS ID", "-")
@@ -332,19 +358,18 @@ class MainWindow(QMainWindow):
         self.storage_card.add_widget(self.row_st_block)
         self.storage_card.add_widget(self.row_st_cap)
         self.storage_card.add_widget(self.row_st_boot)
-        right_col.addWidget(self.storage_card)
-        right_col.addStretch()
-
-        layout.addLayout(right_col, stretch=1)
+        details.addWidget(self.storage_card, stretch=1)
+        layout.addLayout(details)
+        layout.addStretch()
         return widget
 
     def _build_firmware_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(14)
 
-        card_scatter = M3Card("Scatter-Loading Firmware")
+        card_scatter = M3Card("Firmware package")
         s_layout = QHBoxLayout()
         s_layout.setSpacing(10)
 
@@ -353,12 +378,12 @@ class MainWindow(QMainWindow):
         self.edit_scatter_path.setPlaceholderText("Select scatter file (*.txt) from extracted fastboot/stock firmware...")
         s_layout.addWidget(self.edit_scatter_path, stretch=1)
 
-        self.btn_load_scatter = QPushButton("📂  Choose Scatter File (*.txt)")
+        self.btn_load_scatter = QPushButton("Browse…")
         self.btn_load_scatter.setProperty("class", "PrimaryButton")
         self.btn_load_scatter.clicked.connect(self._choose_scatter_file)
         s_layout.addWidget(self.btn_load_scatter)
 
-        self.btn_clear_scatter = QPushButton("Clear / Reset")
+        self.btn_clear_scatter = QPushButton("Reset")
         self.btn_clear_scatter.clicked.connect(self._clear_scatter)
         s_layout.addWidget(self.btn_clear_scatter)
 
@@ -383,7 +408,7 @@ class MainWindow(QMainWindow):
         sc_ctrl_bar.setSpacing(10)
 
         self.edit_sc_search = QLineEdit()
-        self.edit_sc_search.setPlaceholderText("🔍  Search partition by name (e.g. boot, vbmeta, super)...")
+        self.edit_sc_search.setPlaceholderText("Search partitions…")
         self.edit_sc_search.textChanged.connect(self._filter_scatter_table)
         sc_ctrl_bar.addWidget(self.edit_sc_search, stretch=2)
 
@@ -395,52 +420,16 @@ class MainWindow(QMainWindow):
         self.btn_sc_none.clicked.connect(self._scatter_select_none)
         sc_ctrl_bar.addWidget(self.btn_sc_none)
 
-        sc_ctrl_bar.addStretch()
         layout.addLayout(sc_ctrl_bar)
 
         self.scatter_table = QTableWidget()
         self.scatter_table.setColumnCount(5)
         self.scatter_table.setHorizontalHeaderLabels(["", "Partition Name", "File Name", "File Size", "Status"])
         self.scatter_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.scatter_table.setTabKeyNavigation(False)
         self.scatter_table.setAlternatingRowColors(True)
-        self.scatter_table.setStyleSheet(f"""
-            QTableWidget {{
-                background-color: #181B22;
-                alternate-background-color: #1F232C;
-                color: #F0F2F6;
-                gridline-color: #2D3340;
-                selection-background-color: rgba(229, 169, 60, 0.25);
-                selection-color: #E5A93C;
-            }}
-            QTableWidget::item {{
-                background-color: #181B22;
-                color: #F0F2F6;
-                padding: 6px 10px;
-                border-bottom: 1px solid rgba(54, 59, 72, 0.4);
-            }}
-            QTableWidget::item:alternate {{
-                background-color: #1F232C;
-                color: #F0F2F6;
-            }}
-            QTableWidget::item:selected {{
-                background-color: rgba(229, 169, 60, 0.25);
-                color: #E5A93C;
-            }}
-            QTableWidget::item:disabled {{
-                color: #717888;
-                background-color: #181B22;
-            }}
-            QTableWidget::indicator {{
-                width: 20px;
-                height: 20px;
-            }}
-            QTableWidget::indicator:checked {{
-                image: url("{_checked_icon}");
-            }}
-            QTableWidget::indicator:unchecked {{
-                image: url("{_unchecked_icon}");
-            }}
-        """)
+        self.scatter_table.setShowGrid(False)
+        self.scatter_table.verticalHeader().setDefaultSectionSize(34)
         self.scatter_table.verticalHeader().setVisible(False)
         self.scatter_table.horizontalHeader().setStretchLastSection(True)
         self.scatter_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
@@ -458,20 +447,21 @@ class MainWindow(QMainWindow):
         action_bar.setSpacing(14)
 
         self.lbl_fw_status = QLabel("Load a MediaTek scatter text file to begin.")
-        self.lbl_fw_status.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px;")
-        action_bar.addWidget(self.lbl_fw_status)
-        action_bar.addStretch()
+        self.lbl_fw_status.setProperty("class", "Muted")
+        self.lbl_fw_status.setWordWrap(True)
+        self.lbl_fw_status.setMinimumWidth(0)
+        action_bar.addWidget(self.lbl_fw_status, stretch=1)
 
-        self.lbl_active_slot = QLabel("Active slot: a")
+        self.lbl_active_slot = QLabel("Active slot: —")
         self.lbl_active_slot.setToolTip("Currently detected active Android boot slot on device")
         self.lbl_active_slot.setStyleSheet("""
             QLabel {
-                color: #34D399;
-                font-weight: 700;
+                color: #B8B8B8;
+                font-weight: 600;
                 font-size: 13px;
                 padding: 4px 12px;
-                background: rgba(16, 185, 129, 0.12);
-                border: 1px solid rgba(16, 185, 129, 0.35);
+                background: #181818;
+                border: 1px solid #303030;
                 border-radius: 6px;
             }
         """)
@@ -481,13 +471,13 @@ class MainWindow(QMainWindow):
         self.chk_flash_both_slots.setToolTip("Flashes selected images into both slot A and slot B simultaneously")
         self.chk_flash_both_slots.setStyleSheet(f"""
             QCheckBox {{
-                color: #F0F2F6;
+                color: #F2F2F2;
                 font-weight: 600;
                 font-size: 13px;
                 spacing: 8px;
             }}
             QCheckBox:hover {{
-                color: #E5A93C;
+                color: #FFFFFF;
             }}
         """)
         self.chk_flash_both_slots.toggled.connect(self._on_flash_both_slots_toggled)
@@ -497,21 +487,21 @@ class MainWindow(QMainWindow):
         self.chk_invert_slot.setToolTip("Switches target partition slots to slot _b (e.g. boot_a -> boot_b)")
         self.chk_invert_slot.setStyleSheet(f"""
             QCheckBox {{
-                color: #F0F2F6;
+                color: #F2F2F2;
                 font-weight: 600;
                 font-size: 13px;
                 spacing: 8px;
             }}
             QCheckBox:hover {{
-                color: #E5A93C;
+                color: #FFFFFF;
             }}
         """)
         self.chk_invert_slot.toggled.connect(self._on_invert_slot_toggled)
         action_bar.addWidget(self.chk_invert_slot)
 
-        self.btn_flash_firmware = QPushButton("⚡  Download / Flash Firmware")
+        self.btn_flash_firmware = QPushButton("Flash firmware")
         self.btn_flash_firmware.setProperty("class", "PrimaryButton")
-        self.btn_flash_firmware.setMinimumWidth(220)
+        self.btn_flash_firmware.setMinimumWidth(148)
         self.btn_flash_firmware.setFixedHeight(40)
         self.btn_flash_firmware.setEnabled(False)
         self.btn_flash_firmware.clicked.connect(self._start_firmware_flash)
@@ -523,7 +513,11 @@ class MainWindow(QMainWindow):
     def _build_partitions_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(24, 22, 24, 22)
+
+        heading = QLabel("Partition manager")
+        heading.setProperty("class", "PageTitle")
+        layout.addWidget(heading)
 
         self.part_table = PartitionTableWidget()
         self.part_table.read_requested.connect(self._handle_read_partitions)
@@ -536,8 +530,12 @@ class MainWindow(QMainWindow):
     def _build_quick_tools_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(14)
+
+        heading = QLabel("Quick tools")
+        heading.setProperty("class", "PageTitle")
+        layout.addWidget(heading)
 
         card_wipe = ActionCard(
             "icon_trash.png",
@@ -597,14 +595,14 @@ class MainWindow(QMainWindow):
     def _build_logs_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(10)
 
         tb = QHBoxLayout()
         tb.setSpacing(8)
 
-        lbl = QLabel("Live Console & Transfer Output")
-        lbl.setStyleSheet(f"font-weight: 600; color: {M3_PALETTE['text_secondary']};")
+        lbl = QLabel("Live console")
+        lbl.setProperty("class", "SectionTitle")
         tb.addWidget(lbl)
         tb.addStretch()
 
@@ -630,9 +628,9 @@ class MainWindow(QMainWindow):
     def _update_connection_ui(self, is_connected: bool, chip_name: str = "Dimensity 6080"):
         if is_connected:
             self.btn_connect.setEnabled(False)
-            self.btn_connect.setText("⚡  Device Connected")
+            self.btn_connect.setText("Phone connected")
             self.btn_abort.setEnabled(True)
-            self.app_sub.setText(f"Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo ({chip_name})")
+            self.app_sub.setText(f"Redmi Note 13 5G / 13R Pro / POCO X6 Neo ({chip_name})")
             self.status_badge.set_connected("CONNECTED")
             active_slot = getattr(self.engine.device_info, "active_slot", "a")
             self.lbl_active_slot.setText(f"Active slot: {active_slot}")
@@ -640,11 +638,11 @@ class MainWindow(QMainWindow):
                 self.btn_flash_firmware.setEnabled(True)
         else:
             self.btn_connect.setEnabled(True)
-            self.btn_connect.setText("⚡  Connect Phone")
+            self.btn_connect.setText("Connect phone")
             self.btn_abort.setEnabled(False)
-            self.app_sub.setText("Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo")
+            self.app_sub.setText("Redmi Note 13 5G / 13R Pro / POCO X6 Neo")
             self.status_badge.set_idle("IDLE")
-            self.lbl_active_slot.setText("Active slot: a")
+            self.lbl_active_slot.setText("Active slot: —")
             self.btn_flash_firmware.setEnabled(False)
 
     def _start_connection(self):
@@ -758,13 +756,13 @@ class MainWindow(QMainWindow):
 
             if sp.file_exists:
                 item_st = QTableWidgetItem("● Loaded")
-                item_st.setForeground(QColor("#34D399"))
+                item_st.setForeground(QColor("#F2F2F2"))
             elif sp.file_name.upper() == "NONE":
                 item_st = QTableWidgetItem("○ Skipped")
-                item_st.setForeground(QColor("#6C7282"))
+                item_st.setForeground(QColor("#8C8C8C"))
             else:
                 item_st = QTableWidgetItem("⚠️ Missing Image")
-                item_st.setForeground(QColor("#FBBF24"))
+                item_st.setForeground(QColor("#D0D0D0"))
             item_st.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             self.scatter_table.setItem(row, 4, item_st)
 
@@ -855,21 +853,21 @@ class MainWindow(QMainWindow):
                     file_item.setText(source_sp.file_name)
                     size_item.setText(source_sp.human_size)
                     stat_item.setText("● Loaded (Slot B)")
-                    stat_item.setForeground(QColor("#34D399"))
+                    stat_item.setForeground(QColor("#F2F2F2"))
                     downloadable_count += 1
                 elif invert_slot:
                     chk_item.setCheckState(Qt.Checked)
                     file_item.setText(source_sp.file_name)
                     size_item.setText(source_sp.human_size)
                     stat_item.setText("● Loaded (Slot B)")
-                    stat_item.setForeground(QColor("#34D399"))
+                    stat_item.setForeground(QColor("#F2F2F2"))
                     downloadable_count += 1
                 else:
                     chk_item.setCheckState(Qt.Unchecked)
                     file_item.setText("NONE" if sp.file_name.upper() == "NONE" else sp.file_name)
                     size_item.setText("0 B" if sp.file_name.upper() == "NONE" else sp.human_size)
                     stat_item.setText("○ Skipped")
-                    stat_item.setForeground(QColor("#6C7282"))
+                    stat_item.setForeground(QColor("#8C8C8C"))
 
             elif is_slot_a and base_name in base_images:
                 source_sp = base_images[base_name]
@@ -878,13 +876,13 @@ class MainWindow(QMainWindow):
                     file_item.setText("NONE")
                     size_item.setText("0 B")
                     stat_item.setText("○ Skipped (Inverted)")
-                    stat_item.setForeground(QColor("#6C7282"))
+                    stat_item.setForeground(QColor("#8C8C8C"))
                 else:
                     chk_item.setCheckState(Qt.Checked)
                     file_item.setText(source_sp.file_name)
                     size_item.setText(source_sp.human_size)
                     stat_item.setText("● Loaded")
-                    stat_item.setForeground(QColor("#34D399"))
+                    stat_item.setForeground(QColor("#F2F2F2"))
                     downloadable_count += 1
 
             else:
@@ -1331,6 +1329,9 @@ class MainWindow(QMainWindow):
     def _on_log(self, level: str, msg: str):
         self.log_terminal.append_log(level, msg)
 
+    def _update_progress_label(self, value: int):
+        self.progress_label.setText(f"{max(0, value)}%")
+
     @Slot(int, int, str)
     def _on_progress(self, current: int, total: int, msg: str):
         if total > 0:
@@ -1370,7 +1371,7 @@ class MainWindow(QMainWindow):
                     scatter_map = {sp.name.lower(): sp.file_path for sp in self.scatter_info.downloadable_partitions}
                     self.part_table.apply_scatter_mapping(scatter_map)
 
-                self.tabs.setCurrentIndex(2)
+                self._select_section(2)
             else:
                 self._update_connection_ui(False)
                 self.status_label.setText("Connection failed. Check USB and try again.")
