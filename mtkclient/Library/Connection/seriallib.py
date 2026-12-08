@@ -49,10 +49,16 @@ class SerialClass(DeviceClass):
             else:
                 port = ports[0]
             self.debug("Got port: {}, initializing".format(port))
-            self.device = serial.Serial(port=port, baudrate=921600, bytesize=serial.EIGHTBITS,
-                                        parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
-                                        timeout=0.5, write_timeout=0.5,
-                                        xonxoff=False, dsrdtr=False, rtscts=False)
+            try:
+                self.device = serial.Serial(port=port, baudrate=921600, bytesize=serial.EIGHTBITS,
+                                            parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
+                                            timeout=0.5, write_timeout=0.5,
+                                            xonxoff=False, dsrdtr=False, rtscts=False)
+            except Exception:
+                self.device = serial.Serial(port=port, baudrate=115200, bytesize=serial.EIGHTBITS,
+                                            parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
+                                            timeout=0.5, write_timeout=0.5,
+                                            xonxoff=False, dsrdtr=False, rtscts=False)
             self.portname = port
             self.port = port
             self.vid, self.pid = self._port_ids.get(port, (None, None))
@@ -98,25 +104,31 @@ class SerialClass(DeviceClass):
     def detectdevices(self):
         ids = []
         self._port_ids = {}
+        is_darwin = sys.platform.startswith('darwin')
         for port in serial.tools.list_ports.comports():
+            if is_darwin and port.device.startswith('/dev/tty.'):
+                continue
             for usbid in self.portconfig:
                 if port.vid == usbid and port.pid in self.portconfig[usbid]:
                     self.info(f"Detected {hex(port.vid)}:{hex(port.pid)} device at: {port.device}")
                     if port.device not in ids:
                         ids.append(port.device)
                         self._port_ids[port.device] = (port.vid, port.pid)
-                elif ("ttyUSB" in port.device or "ttyACM" in port.device) and port.vid == usbid:
+                elif ("ttyUSB" in port.device or "ttyACM" in port.device or "cu.usbmodem" in port.device) and port.vid == usbid:
                     if port.device not in ids:
                         ids.append(port.device)
                         self._port_ids[port.device] = (port.vid, port.pid)
         return sorted(ids)
 
     def set_line_coding(self, baudrate=None, parity=0, databits=8, stopbits=1):
-        if baudrate is not None:
-            self.device.baudrate = baudrate
-        self.device.parity = serial.PARITY_NONE if parity == 0 else parity
-        self.device.stopbits = stopbits
-        self.device.bytesize = databits
+        try:
+            if baudrate is not None:
+                self.device.baudrate = baudrate
+            self.device.parity = serial.PARITY_NONE if parity == 0 else parity
+            self.device.stopbits = stopbits
+            self.device.bytesize = databits
+        except Exception:
+            pass
         self.debug("Linecoding set")
 
     def setbreak(self):

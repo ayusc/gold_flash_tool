@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import os
+import platform
 import re
 import ssl
 import subprocess
@@ -63,16 +64,41 @@ def _select_platform_asset(assets: list) -> tuple:
         suffix = ".exe"
     elif sys.platform.startswith("linux"):
         suffix = ".appimage"
+    elif sys.platform.startswith("darwin"):
+        suffix = ".dmg"
     else:
         suffix = ""
 
-    if suffix:
-        for asset in assets:
-            name = str(asset.get("name") or "")
-            url = str(asset.get("browser_download_url") or "")
-            if name.lower().endswith(suffix) and url.startswith("https://"):
-                return name, url, int(asset.get("size") or 0)
-    return "", "", 0
+    if not suffix:
+        return "", "", 0
+
+    candidates = []
+    for asset in assets:
+        name = str(asset.get("name") or "")
+        url = str(asset.get("browser_download_url") or "")
+        if name.lower().endswith(suffix) and url.startswith("https://"):
+            candidates.append((name, url, int(asset.get("size") or 0)))
+
+    if not candidates:
+        return "", "", 0
+
+    if sys.platform.startswith("darwin"):
+        arch = platform.machine().lower()
+        want_arm = arch in ("arm64", "aarch64")
+        for name, url, size in candidates:
+            low = name.lower()
+            if want_arm and ("arm64" in low or "apple" in low):
+                return name, url, size
+            if not want_arm and ("x86_64" in low or "intel" in low):
+                return name, url, size
+        for name, url, size in candidates:
+            low = name.lower()
+            if want_arm and "x86_64" not in low and "intel" not in low:
+                return name, url, size
+            if not want_arm and "arm64" not in low:
+                return name, url, size
+
+    return candidates[0]
 
 
 def fetch_latest_release(current_version: str = APP_VERSION, timeout: int = 15) -> UpdateInfo:
@@ -125,9 +151,24 @@ def _is_dir_writable(dir_path: str) -> bool:
         return False
 
 
+def _get_darwin_app_bundle() -> str:
+    if not sys.platform.startswith("darwin"):
+        return ""
+    exe_path = os.path.abspath(sys.executable)
+    parts = exe_path.split(os.sep)
+    for idx in range(len(parts) - 1, -1, -1):
+        if parts[idx].endswith(".app"):
+            cand = os.sep.join(parts[: idx + 1])
+            if os.path.isdir(cand):
+                return cand
+    return ""
+
+
 def get_update_paths(asset_name: str) -> tuple:
     safe_name = os.path.basename(asset_name) or (
-        "GoldFlashTool.exe" if sys.platform.startswith("win32") else "GoldFlashTool-x86_64.AppImage"
+        "GoldFlashTool.exe"
+        if sys.platform.startswith("win32")
+        else ("GoldFlashTool-macOS.dmg" if sys.platform.startswith("darwin") else "GoldFlashTool-x86_64.AppImage")
     )
     if sys.platform.startswith("win32"):
         if getattr(sys, "frozen", False):
@@ -142,6 +183,23 @@ def get_update_paths(asset_name: str) -> tuple:
         target = os.path.join(downloads_dir, safe_name)
         staging = f"{target}.{os.getpid()}.part"
         return staging, target
+
+    if sys.platform.startswith("darwin"):
+        staging = os.path.join(tempfile.gettempdir(), f"gold_flash_update_{os.getpid()}.dmg")
+        current_app = _get_darwin_app_bundle()
+        if current_app and _is_dir_writable(os.path.dirname(current_app)):
+            return staging, current_app
+        apps_dir = os.path.join(os.path.expanduser("~"), "Applications")
+        try:
+            os.makedirs(apps_dir, exist_ok=True)
+        except Exception:
+            pass
+        if _is_dir_writable(apps_dir):
+            return staging, os.path.join(apps_dir, "GoldFlashTool.app")
+        downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+        if not os.path.isdir(downloads_dir) or not _is_dir_writable(downloads_dir):
+            downloads_dir = tempfile.gettempdir()
+        return staging, os.path.join(downloads_dir, "GoldFlashTool.app")
 
     appimage_path = os.environ.get("APPIMAGE", "").strip()
     if appimage_path:
@@ -278,6 +336,47 @@ def apply_and_relaunch(staging_path: str, target_path: str) -> None:
             ["cmd.exe", "/c", bat_path],
             env=clean_env,
             creationflags=flags,
+            close_fds=True,
+        )
+        return
+
+    if sys.platform.startswith("darwin"):
+        sh_script = (
+            'pid="$1"\n'
+            'dmg="$2"\n'
+            'dst_app="$3"\n'
+            'i=0\n'
+            'while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 40 ]; do\n'
+            '    sleep 0.25\n'
+            '    i=$((i + 1))\n'
+            'done\n'
+            'mnt=$(mktemp -d /tmp/gold_mnt.XXXXXX)\n'
+            'if hdiutil attach "$dmg" -mountpoint "$mnt" -nobrowse -readonly -quiet; then\n'
+            '    src_app=$(find "$mnt" -maxdepth 2 -name "*.app" -print -quit)\n'
+            '    if [ -n "$src_app" ]; then\n'
+            '        mkdir -p "$(dirname "$dst_app")"\n'
+            '        rm -rf "${dst_app}.bak" 2>/dev/null || true\n'
+            '        [ -e "$dst_app" ] && mv "$dst_app" "${dst_app}.bak" 2>/dev/null || true\n'
+            '        if cp -R "$src_app" "$dst_app"; then\n'
+            '            rm -rf "${dst_app}.bak" 2>/dev/null || true\n'
+            '            xattr -dr com.apple.quarantine "$dst_app" 2>/dev/null || true\n'
+            '        else\n'
+            '            [ -e "${dst_app}.bak" ] && mv "${dst_app}.bak" "$dst_app" 2>/dev/null || true\n'
+            '        fi\n'
+            '    fi\n'
+            '    hdiutil detach "$mnt" -quiet 2>/dev/null || hdiutil detach "$mnt" -force -quiet 2>/dev/null || true\n'
+            'fi\n'
+            'rmdir "$mnt" 2>/dev/null || true\n'
+            'rm -f "$dmg" 2>/dev/null || true\n'
+            'open -n "$dst_app" >/dev/null 2>&1 || true\n'
+        )
+        subprocess.Popen(
+            ["/bin/sh", "-c", sh_script, "gold-updater", str(pid), staging, target],
+            env=clean_env,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             close_fds=True,
         )
         return

@@ -39,7 +39,7 @@ class MtkLogHandler(logging.Handler):
                 k in msg.lower() for k in [
                     "status", "error", "write", "flash", "protect", "seccfg",
                     "denied", "lock", "fail", "success", "jumping", "received",
-                    "stage", "vcom", "usbdk", "winusb", "libusb0", "usb link", "handshake", "device detected",
+                    "stage", "vcom", "usbdk", "winusb", "libusb0", "usb link", "serial port", "appleusbcdc", "handshake", "device detected",
                 ]
             ):
                 self.engine.log("info", f"[DA] {msg}")
@@ -230,7 +230,7 @@ class GoldEngine:
                                 break
                             else:
                                 self.log("warning", "Handshake timed out; waiting for PreLoader port...")
-                                if sys.platform.startswith("win32"):
+                                if sys.platform.startswith("win32") or sys.platform.startswith("darwin"):
                                     prefer_serial = not prefer_serial
                                 try:
                                     self.mtk.port.close()

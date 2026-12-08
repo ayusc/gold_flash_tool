@@ -80,14 +80,15 @@ class Port(metaclass=LogBase):
         return self.cdc.connected
 
     def _try_connect_serial(self):
-        if not (self.serialportname or sys.platform.startswith('win32')):
+        if not (self.serialportname or sys.platform.startswith('win32') or sys.platform.startswith('darwin')):
             return False
         try:
             self.serial_cdc.setportname(self.serialportname or "DETECT")
             if self.serial_cdc.connect():
                 self.cdc = self.serial_cdc
                 self.mtk.serialportname = self.serial_cdc.portname
-                self.info(f"Connected via Windows VCOM serial port: {self.serial_cdc.portname}")
+                port_label = "Windows VCOM serial" if sys.platform.startswith('win32') else "serial"
+                self.info(f"Connected via {port_label} port: {self.serial_cdc.portname}")
                 return True
         except Exception as err:
             self.debug(f"Serial connect error: {str(err)}")

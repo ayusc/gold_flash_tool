@@ -135,17 +135,38 @@ class UsbClass(DeviceClass):
             import ctypes.util as _cu
             import os as _os
             _cands = []
+            _is_darwin = sys.platform.startswith('darwin')
+            _lib_names = ('libusb-1.0.0.dylib', 'libusb-1.0.dylib') if _is_darwin else ('libusb-1.0.so.0', 'libusb-1.0.so')
             if getattr(sys, 'frozen', False):
                 _meipass = getattr(sys, '_MEIPASS', _os.path.dirname(_os.path.abspath(sys.executable)))
                 _exe_dir = _os.path.dirname(_os.path.abspath(sys.executable))
-                for _d in (_meipass, _exe_dir, _os.path.join(_exe_dir, '_internal')):
-                    _p = _os.path.join(_d, 'libusb-1.0.so.0')
-                    if _os.path.exists(_p):
-                        _cands.append(_p)
+                _frozen_dirs = [_meipass, _exe_dir, _os.path.join(_exe_dir, '_internal')]
+                if _is_darwin:
+                    _frozen_dirs.extend([
+                        _os.path.normpath(_os.path.join(_exe_dir, '..', 'Frameworks')),
+                        _os.path.normpath(_os.path.join(_exe_dir, '..', 'Resources')),
+                    ])
+                for _d in _frozen_dirs:
+                    for _libname in _lib_names:
+                        _p = _os.path.join(_d, _libname)
+                        if _os.path.exists(_p):
+                            _cands.append(_p)
+            if _is_darwin:
+                for _sys_dir in (
+                    '/opt/homebrew/lib',
+                    '/opt/homebrew/opt/libusb/lib',
+                    '/usr/local/lib',
+                    '/usr/local/opt/libusb/lib',
+                    '/opt/local/lib',
+                ):
+                    for _libname in _lib_names:
+                        _p = _os.path.join(_sys_dir, _libname)
+                        if _os.path.exists(_p):
+                            _cands.append(_p)
             _found = _cu.find_library('usb-1.0')
             if _found:
                 _cands.append(_found)
-            _cands.extend(['libusb-1.0.so.0', 'libusb-1.0.so'])
+            _cands.extend(_lib_names)
             self.backend = None
             for _cand in _cands:
                 self.backend = usb.backend.libusb1.get_backend(find_library=lambda x, c=_cand: c)
@@ -162,10 +183,10 @@ class UsbClass(DeviceClass):
             self.backend = usb.backend.libusb1.get_backend(find_library=lambda x: _use)
         if self.backend is not None:
             try:
-                self.backend.lib.libusb_set_option.argtypes = [c_void_p, c_int]
-                pass
+                if hasattr(self.backend.lib, 'libusb_set_option'):
+                    self.backend.lib.libusb_set_option.argtypes = [c_void_p, c_int]
             except Exception:
-                self.backend = None
+                pass
 
     def set_fast_mode(self, enabled):
         self.fast = bool(enabled)
@@ -550,6 +571,25 @@ class UsbClass(DeviceClass):
                     f"MediaTek USB device{vp} detected, but Windows blocked raw USB access. "
                     "Run as Administrator with UsbDk installed, or install WinUSB via Zadig."
                 )
+            elif sys.platform.startswith('darwin'):
+                err_msg = str(self._last_open_error or "").strip()
+                err_low = err_msg.lower()
+                if "access" in err_low or "permission" in err_low or "privilege" in err_low or "errno 13" in err_low:
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but macOS denied raw USB access ({err_msg}). "
+                        "Run with sudo or grant USB permission."
+                    )
+                elif "busy" in err_low or "exclusive" in err_low or "errno 16" in err_low:
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but macOS AppleUSBCDC / another process locked it ({err_msg}). "
+                        "Try serial (/dev/cu.usbmodem*) fallback or run with sudo."
+                    )
+                else:
+                    detail = f" ({err_msg})" if err_msg else ""
+                    self.last_driver_warning = (
+                        f"MediaTek USB device{vp} detected, but macOS could not open raw USB{detail}. "
+                        "Try serial (/dev/cu.usbmodem*) fallback or run with sudo."
+                    )
             else:
                 err_msg = str(self._last_open_error or "").strip()
                 err_low = err_msg.lower()
@@ -579,7 +619,7 @@ class UsbClass(DeviceClass):
         self.rxleft = bytearray()
         if self.connected:
             try:
-                if reset and not sys.platform.startswith('win32'):
+                if reset and not (sys.platform.startswith('win32') or sys.platform.startswith('darwin')):
                     self.device.reset()
                 if not sys.platform.startswith('win32'):
                     try:
@@ -589,7 +629,7 @@ class UsbClass(DeviceClass):
                         pass
             except Exception as err:
                 self.debug(str(err))
-            if reset and not sys.platform.startswith('win32'):
+            if reset and not (sys.platform.startswith('win32') or sys.platform.startswith('darwin')):
                 try:
                     if not self.device.is_kernel_driver_active(0):
                         self.device.attach_kernel_driver(0)
@@ -603,7 +643,7 @@ class UsbClass(DeviceClass):
                 del self.device
             except Exception:
                 pass
-            if reset and not sys.platform.startswith('win32'):
+            if reset and not (sys.platform.startswith('win32') or sys.platform.startswith('darwin')):
                 time.sleep(1.0)
             self.connected = False
 
