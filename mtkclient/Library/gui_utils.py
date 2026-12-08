@@ -55,7 +55,7 @@ class progress:
                 self.guiprogress(self.total, self.total)
             except TypeError:
                 self.guiprogress(self.total)
-        if self.pos != self.total:
+        elif self.pos != self.total:
             self.print_progress(100, 100, prefix='Progress:',
                                 suffix=self.prefix + ' (0x%X/0x%X),%0.2f MB/s' % (self.total // self.pagesize,
                                                                                   self.total // self.pagesize,
@@ -71,6 +71,8 @@ class progress:
         return "%s %s" % (s, size_name[i])
 
     def print_progress(self, iteration, total, prefix='', suffix='', decimals=1, bar_length=10):
+        if sys.stdout is None:
+            return
         str_format = "{0:." + str(decimals) + "f}"
         percents = str_format.format(100 * (iteration / float(total)))
         filled_length = int(round(bar_length * iteration / float(total)))
@@ -149,7 +151,8 @@ class ColorFormatter(logging.Formatter):
         if new_record.levelno in self.LOG_COLORS:
             pad = ""
             if new_record.name != "root":
-                print(new_record.name)
+                if sys.stdout is not None:
+                    print(new_record.name)
                 pad = "[LIB]: "
             new_record.msg = "{pad}{color_begin}{msg}{color_end}".format(
                 pad=pad,
