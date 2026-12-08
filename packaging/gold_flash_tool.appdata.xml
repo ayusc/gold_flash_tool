@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.ayusc.gold_flash_tool</id>
-  <metadata_license>CC0-1.0</metadata_license>
+  <metadata_license>GPL-3.0-or-later</metadata_license>
   <name>Gold Flash Tool</name>
   <summary>Flash firmware and manage partitions on supported MediaTek phones</summary>
   <description>
-    <p>Gold Flash Tool manages firmware and partitions on supported Redmi Note 13 5G, Redmi Note 13R Pro, and POCO X6 Neo devices.</p>
-    <p>Review firmware images from a MediaTek scatter file, back up individual partitions, and view transfer progress in the live console.</p>
+    <p>Community flash tool for Redmi Note 13 5G, Redmi Note 13R Pro, and POCO X6 Neo (gold/iron)</p>
   </description>
   <launchable type="desktop-id">gold_flash_tool.desktop</launchable>
   <developer id="io.github.ayusc">
