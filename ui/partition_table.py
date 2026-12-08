@@ -2,13 +2,13 @@ import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QLineEdit, QPushButton, QLabel, QHeaderView, QAbstractItemView, QMenu,
-    QFileDialog, QMessageBox
+    QFileDialog, QMessageBox, QStackedWidget
 )
 from PySide6.QtGui import QColor
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from typing import List, Dict
-from core.device_info import PartitionInfo
-from ui.material3_theme import M3_PALETTE
+from core.device_info import PartitionInfo, format_size
+from ui.widgets import M3Card
 
 class PartitionTableWidget(QWidget):
     read_requested = Signal(list)
@@ -31,14 +31,16 @@ class PartitionTableWidget(QWidget):
 
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Search partitions…")
+        self.search_edit.setAccessibleName("Search partitions by name")
+        self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._filter_table)
         ctrl_bar.addWidget(self.search_edit, stretch=2)
 
-        self.btn_sel_all = QPushButton("Select All")
+        self.btn_sel_all = QPushButton("Select visible")
         self.btn_sel_all.clicked.connect(self._select_all)
         ctrl_bar.addWidget(self.btn_sel_all)
 
-        self.btn_sel_none = QPushButton("Clear Selection")
+        self.btn_sel_none = QPushButton("Clear selection")
         self.btn_sel_none.clicked.connect(self._select_none)
         ctrl_bar.addWidget(self.btn_sel_none)
 
@@ -47,7 +49,7 @@ class PartitionTableWidget(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
-            "", "#", "Partition Name", "Offset (Sector)", "Size", "Type GUID", "Image File", "Select"
+            "", "#", "Partition", "Byte offset", "Size", "Identifier", "Image file", ""
         ])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setTabKeyNavigation(False)
@@ -65,26 +67,51 @@ class PartitionTableWidget(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Fixed)
 
-        self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 50)
-        self.table.setColumnWidth(2, 170)
-        self.table.setColumnWidth(3, 130)
-        self.table.setColumnWidth(4, 90)
-        self.table.setColumnWidth(5, 140)
-        self.table.setColumnWidth(7, 90)
+        self.table.setColumnWidth(0, 34)
+        self.table.setColumnWidth(1, 38)
+        self.table.setColumnWidth(2, 144)
+        self.table.setColumnWidth(3, 128)
+        self.table.setColumnWidth(4, 92)
+        self.table.setColumnWidth(5, 112)
+        self.table.setColumnWidth(7, 78)
 
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
 
-        layout.addWidget(self.table)
+        self.results = QStackedWidget()
+        self.results.addWidget(self.table)
+
+        empty = M3Card()
+        empty.layout.addStretch()
+        self.empty_title = QLabel()
+        self.empty_title.setProperty("class", "SectionTitle")
+        self.empty_title.setAlignment(Qt.AlignCenter)
+        empty.add_widget(self.empty_title)
+        self.empty_detail = QLabel()
+        self.empty_detail.setProperty("class", "Muted")
+        self.empty_detail.setWordWrap(True)
+        self.empty_detail.setAlignment(Qt.AlignCenter)
+        empty.add_widget(self.empty_detail)
+
+        self.btn_clear_search = QPushButton("Clear search")
+        self.btn_clear_search.clicked.connect(self.search_edit.clear)
+        empty.layout.addWidget(self.btn_clear_search, alignment=Qt.AlignHCenter)
+        empty.layout.addStretch()
+        self.results.addWidget(empty)
+        layout.addWidget(self.results, stretch=1)
+
+        summary = M3Card()
+        self.count_label = QLabel()
+        self.count_label.setProperty("class", "Muted")
+        summary.add_widget(self.count_label)
+
+        self.summary_label = QLabel()
+        self.summary_label.setProperty("class", "SectionTitle")
+        self.summary_label.setWordWrap(True)
+        summary.add_widget(self.summary_label)
 
         action_bar = QHBoxLayout()
         action_bar.setSpacing(10)
-
-        self.count_label = QLabel("0 Partitions loaded")
-        self.count_label.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px;")
-        action_bar.addWidget(self.count_label)
-
         action_bar.addStretch()
 
         self.btn_read = QPushButton("Read selected")
@@ -101,85 +128,90 @@ class PartitionTableWidget(QWidget):
         self.btn_erase.clicked.connect(self._on_erase_clicked)
         action_bar.addWidget(self.btn_erase)
 
-        layout.addLayout(action_bar)
+        summary.add_layout(action_bar)
+        layout.addWidget(summary)
+
+        self.table.itemChanged.connect(self._update_summary)
+        self._filter_table("")
 
     def load_partitions(self, partitions: List[PartitionInfo]):
-        self.partitions = partitions
-        self.table.setRowCount(len(partitions))
-        self.count_label.setText(f"{len(partitions)} Partitions loaded (UFS GPT)")
+        with QSignalBlocker(self.table):
+            self.partitions = partitions
+            self.table.setRowCount(len(partitions))
 
-        for row, part in enumerate(partitions):
-            chk_item = QTableWidgetItem()
-            chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            chk_item.setCheckState(Qt.Unchecked)
-            self.table.setItem(row, 0, chk_item)
+            for row, part in enumerate(partitions):
+                chk_item = QTableWidgetItem()
+                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                chk_item.setCheckState(Qt.Unchecked)
+                self.table.setItem(row, 0, chk_item)
 
-            idx_item = QTableWidgetItem(str(part.index))
-            idx_item.setTextAlignment(Qt.AlignCenter)
-            idx_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 1, idx_item)
+                idx_item = QTableWidgetItem(str(part.index))
+                idx_item.setTextAlignment(Qt.AlignCenter)
+                idx_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 1, idx_item)
 
-            name_item = QTableWidgetItem(part.name)
-            name_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 2, name_item)
+                name_item = QTableWidgetItem(part.name)
+                name_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 2, name_item)
 
-            offset_hex = f"0x{part.offset_bytes:012x}"
-            off_item = QTableWidgetItem(offset_hex)
-            off_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 3, off_item)
+                offset_hex = f"0x{part.offset_bytes:012x}"
+                off_item = QTableWidgetItem(offset_hex)
+                off_item.setToolTip(offset_hex)
+                off_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 3, off_item)
 
-            size_text = part.human_size
-            if part.name.lower() in ["preloader", "preloader_a", "preloader_b"]:
-                size_text = "4.00 MB"
-            size_item = QTableWidgetItem(size_text)
-            size_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 4, size_item)
+                size_item = QTableWidgetItem(part.human_size)
+                size_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 4, size_item)
 
-            guid_str = part.unique_guid or part.type_guid or "-"
-            if part.name.lower() in ["preloader", "preloader_a"]:
-                guid_str = "UFS_BOOT1_LUN1"
-            elif part.name.lower() == "preloader_b":
-                guid_str = "UFS_BOOT2_LUN2"
-            guid_item = QTableWidgetItem(guid_str)
-            guid_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 5, guid_item)
+                guid_str = part.unique_guid or part.type_guid or "-"
+                if part.name.lower() in ["preloader", "preloader_a"]:
+                    guid_str = "UFS_BOOT1_LUN1"
+                elif part.name.lower() == "preloader_b":
+                    guid_str = "UFS_BOOT2_LUN2"
+                guid_item = QTableWidgetItem(guid_str)
+                guid_item.setToolTip(guid_str)
+                guid_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 5, guid_item)
 
-            pname_low = part.name.lower()
-            img_path = self.loaded_images.get(pname_low)
-            if img_path and os.path.exists(img_path):
-                img_item = QTableWidgetItem(img_path)
-                img_item.setToolTip(img_path)
-                img_item.setForeground(QColor("#F2F2F2"))
-            else:
-                img_item = QTableWidgetItem("-")
-                img_item.setForeground(QColor("#8C8C8C"))
-            img_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.table.setItem(row, 6, img_item)
+                pname_low = part.name.lower()
+                img_path = self.loaded_images.get(pname_low)
+                if img_path and os.path.exists(img_path):
+                    img_item = QTableWidgetItem(os.path.basename(img_path))
+                    img_item.setToolTip(img_path)
+                    img_item.setForeground(QColor("#F2F2F2"))
+                else:
+                    img_item = QTableWidgetItem("-")
+                    img_item.setForeground(QColor("#8C8C8C"))
+                img_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.table.setItem(row, 6, img_item)
 
-            btn_select = QPushButton("Select")
-            btn_select.setCursor(Qt.PointingHandCursor)
-            btn_select.setStyleSheet("""
-                QPushButton {
-                    background-color: #181818;
-                    color: #F2F2F2;
-                    border: 1px solid #444444;
-                    border-radius: 4px;
-                    padding: 2px 8px;
-                    font-size: 11px;
-                    font-weight: bold;
-                }
-                QPushButton:hover, QPushButton:focus {
-                    background-color: #242424;
-                    border-color: #F2F2F2;
-                    color: #FFFFFF;
-                }
-                QPushButton:pressed {
-                    background-color: #F2F2F2;
-                    color: #101010;
-                }
-            """)
-            btn_select.clicked.connect(lambda _, r=row, p=part: self._on_select_image_for_row(r, p))
-            self.table.setCellWidget(row, 7, btn_select)
+                btn_select = QPushButton("Browse…")
+                btn_select.setAccessibleName(f"Browse for an image for {part.name}")
+                btn_select.setCursor(Qt.PointingHandCursor)
+                btn_select.setStyleSheet("""
+                    QPushButton {
+                        background-color: #181818;
+                        color: #F2F2F2;
+                        border: 1px solid #444444;
+                        border-radius: 4px;
+                        padding: 2px 8px;
+                        font-size: 11px;
+                        font-weight: bold;
+                    }
+                    QPushButton:hover, QPushButton:focus {
+                        background-color: #242424;
+                        border-color: #F2F2F2;
+                        color: #FFFFFF;
+                    }
+                    QPushButton:pressed {
+                        background-color: #F2F2F2;
+                        color: #101010;
+                    }
+                """)
+                btn_select.clicked.connect(lambda _, r=row, p=part: self._on_select_image_for_row(r, p))
+                self.table.setCellWidget(row, 7, btn_select)
+        self._filter_table(self.search_edit.text())
 
     def _on_select_image_for_row(self, row: int, part: PartitionInfo):
         filepath, _ = QFileDialog.getOpenFileName(
@@ -208,67 +240,103 @@ class PartitionTableWidget(QWidget):
                     break
 
         if 0 <= row < self.table.rowCount():
-            img_item = QTableWidgetItem(filepath)
+            img_item = QTableWidgetItem(os.path.basename(filepath))
             img_item.setToolTip(filepath)
             img_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             img_item.setForeground(QColor("#F2F2F2"))
             self.table.setItem(row, 6, img_item)
 
     def apply_scatter_mapping(self, scatter_dict: Dict[str, str]):
-        for row in range(self.table.rowCount()):
-            name_item = self.table.item(row, 2)
-            chk_item = self.table.item(row, 0)
-            if not name_item or not chk_item:
-                continue
+        with QSignalBlocker(self.table):
+            for row in range(self.table.rowCount()):
+                name_item = self.table.item(row, 2)
+                chk_item = self.table.item(row, 0)
+                if not name_item or not chk_item:
+                    continue
 
-            pname = name_item.text().lower()
-            pname_base = pname[:-2] if pname.endswith(("_a", "_b")) else pname
+                pname = name_item.text().lower()
+                pname_base = pname[:-2] if pname.endswith(("_a", "_b")) else pname
 
-            matched_path = scatter_dict.get(pname) or scatter_dict.get(pname_base)
-            if matched_path and os.path.exists(matched_path):
-                self.set_partition_image(pname, matched_path, row=row)
-                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                chk_item.setCheckState(Qt.Checked)
-            elif pname in scatter_dict or pname_base in scatter_dict:
-                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                chk_item.setCheckState(Qt.Checked)
-            elif pname == "frp":
-                chk_item.setCheckState(Qt.Unchecked)
-                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            else:
-                chk_item.setCheckState(Qt.Unchecked)
-                chk_item.setFlags(Qt.NoItemFlags)
+                matched_path = scatter_dict.get(pname) or scatter_dict.get(pname_base)
+                if matched_path and os.path.exists(matched_path):
+                    self.set_partition_image(pname, matched_path, row=row)
+                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                    chk_item.setCheckState(Qt.Checked)
+                elif pname in scatter_dict or pname_base in scatter_dict:
+                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                    chk_item.setCheckState(Qt.Checked)
+                elif pname == "frp":
+                    chk_item.setCheckState(Qt.Unchecked)
+                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                else:
+                    chk_item.setCheckState(Qt.Unchecked)
+                    chk_item.setFlags(Qt.NoItemFlags)
+        self._update_summary()
 
     def reset_scatter_mapping(self):
-        for row in range(self.table.rowCount()):
-            chk_item = self.table.item(row, 0)
-            if chk_item:
-                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                chk_item.setCheckState(Qt.Unchecked)
+        with QSignalBlocker(self.table):
+            for row in range(self.table.rowCount()):
+                chk_item = self.table.item(row, 0)
+                if chk_item:
+                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                    chk_item.setCheckState(Qt.Unchecked)
+        self._update_summary()
 
     def _filter_table(self, query: str):
         query = query.strip().lower()
+        visible = 0
         for row in range(self.table.rowCount()):
             name_item = self.table.item(row, 2)
-            if not name_item:
-                continue
-            show = query in name_item.text().lower()
+            show = bool(name_item and query in name_item.text().lower())
             self.table.setRowHidden(row, not show)
+            visible += int(show)
+
+        loaded = self.table.rowCount()
+        self.count_label.setText(f"{visible} of {loaded} partitions shown")
+        self.btn_sel_all.setEnabled(visible > 0)
+        self.results.setCurrentIndex(0 if visible else 1)
+        self.empty_title.setText("No matching partitions" if loaded else "No partitions loaded")
+        self.empty_detail.setText(
+            "Try a different partition name." if loaded
+            else "Connect a phone to load its partition table."
+        )
+        self.btn_clear_search.setVisible(bool(query))
+        self._update_summary()
+
+    def _update_summary(self):
+        selected = self.get_selected_partitions()
+        hidden = sum(
+            self.table.isRowHidden(row)
+            for row in range(self.table.rowCount())
+            if (item := self.table.item(row, 0)) and item.checkState() == Qt.Checked
+        )
+        assigned = sum(part.name.lower() in self.loaded_images for part in selected)
+        size = format_size(sum(part.size_bytes for part in selected))
+        count = f"{len(selected)} selected"
+        if hidden:
+            count += f" ({hidden} hidden by search)"
+        self.summary_label.setText(f"{count}  ·  {size} total  ·  {assigned} with images")
+        for button in (self.btn_sel_none, self.btn_read, self.btn_write, self.btn_erase):
+            button.setEnabled(bool(selected))
 
     def _select_all(self):
-        for row in range(self.table.rowCount()):
-            if not self.table.isRowHidden(row):
-                item = self.table.item(row, 0)
-                if item and (item.flags() & Qt.ItemIsEnabled):
-                    item.setCheckState(Qt.Checked)
+        with QSignalBlocker(self.table):
+            for row in range(self.table.rowCount()):
+                if not self.table.isRowHidden(row):
+                    item = self.table.item(row, 0)
+                    if item and (item.flags() & Qt.ItemIsEnabled):
+                        item.setCheckState(Qt.Checked)
+        self._update_summary()
 
     def _select_none(self):
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item and (item.flags() & Qt.ItemIsEnabled):
-                item.setCheckState(Qt.Unchecked)
-        self.table.clearSelection()
-        self.table.setCurrentCell(-1, -1)
+        with QSignalBlocker(self.table):
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item and (item.flags() & Qt.ItemIsEnabled):
+                    item.setCheckState(Qt.Unchecked)
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
+        self._update_summary()
 
     def get_selected_partitions(self) -> List[PartitionInfo]:
         selected = []
