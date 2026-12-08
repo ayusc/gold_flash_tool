@@ -3,3 +3,4 @@ pycryptodome>=3.18.0
 pyserial>=3.5
 pyusb>=1.2.1
 colorama>=0.4.6
+certifi>=2024.0.0

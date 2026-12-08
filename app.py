@@ -21,6 +21,7 @@ from ui.main_window import MainWindow
 
 def check_deps():
     import logging
+    import certifi
     import colorama
     import serial
     import serial.tools.list_ports
@@ -33,6 +34,8 @@ def check_deps():
     from Crypto.Util import Counter
     from Crypto.Util.number import long_to_bytes, bytes_to_long
     from core.gold_resolver import resolve_gold_da, resolve_gold_preloader, resolve_gold_lk, resolve_gold_kaeru
+    from core.updater import parse_version
+    from core.version import APP_VERSION
     from mtkclient.config.mtk_config import MtkConfig
     from mtkclient.Library.mtk_class import Mtk
     from mtkclient.Library.DA.mtk_da_handler import DaHandler
@@ -40,6 +43,10 @@ def check_deps():
     for asset_path in (resolve_gold_da(), resolve_gold_preloader(), resolve_gold_lk(), resolve_gold_kaeru()):
         if not os.path.exists(asset_path):
             raise FileNotFoundError(f"Missing bundled asset: {asset_path}")
+    if not os.path.exists(certifi.where()):
+        raise FileNotFoundError(f"Missing CA bundle: {certifi.where()}")
+    if not parse_version(APP_VERSION):
+        raise ValueError(f"Invalid APP_VERSION: {APP_VERSION}")
 
     cfg = MtkConfig(loglevel=logging.INFO)
     cfg.init_hwcode(0x989)

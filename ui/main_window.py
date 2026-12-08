@@ -7,7 +7,8 @@ from typing import List, Dict, Optional, Any
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTabWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
+    QDialog, QApplication
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QIcon, QFont, QColor
@@ -16,9 +17,11 @@ from core.engine import GoldEngine
 from core.device_info import PartitionInfo, DeviceInfo
 from core.paths import get_asset_path
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
+from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE, _checked_icon, _unchecked_icon
 from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal
 from ui.partition_table import PartitionTableWidget
+from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
 
 CRITICAL_PARTITIONS = {
     "preloader", "nvram", "nvdata", "protect1", "protect2",
@@ -141,6 +144,7 @@ class MainWindow(QMainWindow):
 
         self.engine = GoldEngine()
         self.worker: Optional[WorkerThread] = None
+        self.update_thread: Optional[UpdateCheckThread] = None
         self.scatter_info: Optional[ScatterInfo] = None
 
         self._init_ui()
@@ -174,7 +178,7 @@ class MainWindow(QMainWindow):
         header_layout.addLayout(title_box)
         header_layout.addStretch()
 
-        author_badge = QLabel("Created by Ayus Chatterjee")
+        author_badge = QLabel("Created by Ayus")
         author_badge.setStyleSheet(f"""
             background-color: rgba(229, 169, 60, 0.12);
             color: {M3_PALETTE["primary"]};
@@ -186,6 +190,32 @@ class MainWindow(QMainWindow):
             letter-spacing: 0.5px;
         """)
         header_layout.addWidget(author_badge)
+
+        self.btn_check_updates = QPushButton("Check for Updates")
+        self.btn_check_updates.setCursor(Qt.PointingHandCursor)
+        self.btn_check_updates.clicked.connect(self._check_for_updates)
+        self.btn_check_updates.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(229, 169, 60, 0.12);
+                color: {M3_PALETTE["primary"]};
+                border: 1px solid rgba(229, 169, 60, 0.4);
+                border-radius: 12px;
+                padding: 5px 14px;
+                font-weight: 700;
+                font-size: 11px;
+                letter-spacing: 0.5px;
+            }}
+            QPushButton:hover {{
+                background-color: {M3_PALETTE["primary"]};
+                color: #1E1400;
+                border-color: {M3_PALETTE["primary"]};
+            }}
+            QPushButton:disabled {{
+                opacity: 0.6;
+                color: {M3_PALETTE["text_secondary"]};
+            }}
+        """)
+        header_layout.addWidget(self.btn_check_updates)
 
         self.status_badge = StatusBadge()
         header_layout.addWidget(self.status_badge)
@@ -1415,3 +1445,70 @@ class MainWindow(QMainWindow):
 
     def _clear_logs(self):
         self.log_terminal.clear()
+
+    def _check_for_updates(self):
+        if self.update_thread is not None and self.update_thread.isRunning():
+            return
+        self.btn_check_updates.setEnabled(False)
+        self.btn_check_updates.setText("Checking...")
+        self.update_thread = UpdateCheckThread()
+        self.update_thread.result_signal.connect(self._on_update_check_done)
+        self.update_thread.start()
+
+    @Slot(object, str)
+    def _on_update_check_done(self, info: object, error: str):
+        self.btn_check_updates.setEnabled(True)
+        self.btn_check_updates.setText("Check for Updates")
+
+        if error or info is None:
+            QMessageBox.warning(
+                self, "Check for Updates",
+                f"Failed to check for updates:\n{error or 'Unknown error'}"
+            )
+            return
+
+        if not info.is_available:
+            QMessageBox.information(
+                self, "Check for Updates",
+                "You are already on the latest version !"
+            )
+            return
+
+        avail_dlg = UpdateAvailableDialog(info, parent=self)
+        if avail_dlg.exec() != QDialog.Accepted:
+            return
+
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.warning(
+                self, "Operation In Progress",
+                "Please wait for the active device operation to finish or disconnect before updating."
+            )
+            return
+
+        staging_path, target_path = get_update_paths(info.asset_name)
+        dl_dlg = UpdateDownloadDialog(info, staging_path, parent=self)
+        if dl_dlg.exec() == QDialog.Accepted and dl_dlg.completed:
+            try:
+                apply_and_relaunch(staging_path, target_path)
+            except Exception as e:
+                QMessageBox.critical(
+                    self, "Update Error",
+                    f"Update downloaded, but failed to launch the new version:\n{e}"
+                )
+                return
+            self._quit_for_update()
+        elif not dl_dlg.was_cancelled and dl_dlg.error_message:
+            QMessageBox.warning(
+                self, "Download Failed",
+                f"Failed to download update:\n{dl_dlg.error_message}"
+            )
+
+    def _quit_for_update(self):
+        try:
+            self.engine.disconnect(mark_cancelled=True)
+        except Exception:
+            pass
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.wait(1000)
+        self.close()
+        QApplication.quit()

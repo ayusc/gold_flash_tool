@@ -32,6 +32,7 @@ hiddenimports = (
         'PySide6.QtCore',
         'PySide6.QtGui',
         'PySide6.QtWidgets',
+        'certifi',
         'colorama',
         'mtkclient',
         'mtkclient.config',
@@ -46,11 +47,14 @@ hiddenimports = (
         'core.scatter_parser',
         'core.engine',
         'core.paths',
+        'core.version',
+        'core.updater',
         'ui',
         'ui.main_window',
         'ui.material3_theme',
         'ui.partition_table',
         'ui.widgets',
+        'ui.update_dialogs',
     ]
     + collect_submodules('Crypto')
     + collect_submodules('serial')
