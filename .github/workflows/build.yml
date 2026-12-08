@@ -33,15 +33,17 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 squashfs-tools curl
+          sudo apt-get install -y libxcb-cursor0 libgl1 libegl1 libxkbcommon-x11-0 libusb-1.0-0 squashfs-tools curl
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Verify Python compilation
-        run: python -m compileall -q app.py core ui mtkclient
+      - name: Verify Python compilation and dependencies
+        run: |
+          python -m compileall -q app.py core ui mtkclient
+          python app.py --check-deps
 
       - name: Build binary with PyInstaller
         run: pyinstaller packaging/gold_flash_tool.spec --distpath dist --workpath build -y
@@ -62,6 +64,7 @@ jobs:
       - name: Smoke-test Linux AppImage
         run: |
           ./dist/GoldFlashTool-x86_64.AppImage --appimage-extract >/dev/null
+          ./squashfs-root/AppRun --check-deps
           set +e
           QT_QPA_PLATFORM=offscreen timeout 4s ./squashfs-root/AppRun
           rc=$?
@@ -97,8 +100,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Verify Python compilation
-        run: python -m compileall -q app.py core ui mtkclient
+      - name: Verify Python compilation and dependencies
+        run: |
+          python -m compileall -q app.py core ui mtkclient
+          python app.py --check-deps
 
       - name: Build Windows executable with PyInstaller
         run: pyinstaller packaging\gold_flash_tool_windows.spec --distpath dist --workpath build -y
@@ -112,6 +117,11 @@ jobs:
           }
           $item = Get-Item "dist\GoldFlashTool.exe"
           Write-Host "Built $($item.Name) ($($item.Length) bytes)"
+          $dep = Start-Process -FilePath "dist\GoldFlashTool.exe" -ArgumentList "--check-deps" -Wait -PassThru
+          if ($dep.ExitCode -ne 0) {
+            Write-Error "Frozen dependency check failed with exit code $($dep.ExitCode)"
+            exit $dep.ExitCode
+          }
           $proc = Start-Process -FilePath "dist\GoldFlashTool.exe" -PassThru
           Start-Sleep -Seconds 4
           if (-not $proc.HasExited) {

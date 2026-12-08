@@ -11,15 +11,6 @@ from struct import unpack, pack
 from mtkclient.Library.gui_utils import structhelper_io
 
 try:
-    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
-except ImportError:
-    pass
-try:
-    from keystone import Ks, KS_ARCH_ARM64, KS_MODE_LITTLE_ENDIAN, KsError
-except ImportError:
-    pass
-
-try:
     sys.stdout = io.TextIOWrapper(sys.stdout.detach(), encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.detach(), encoding='utf-8')
 except (io.UnsupportedOperation, AttributeError):
@@ -423,39 +414,6 @@ class Patchtools:
                 print(codecs.encode(sc, 'hex'))
                 return False
         return True
-
-    @staticmethod
-    def disasm(code, size):
-        cs = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
-        instr = [f"{i.mnemonic}\t{i.op_str}" for i in cs.disasm(code, size)]
-        return instr
-
-    def assembler(self, code):
-        ks = Ks(KS_ARCH_ARM64, KS_MODE_LITTLE_ENDIAN)
-        if self.bDebug:
-            try:
-                encoding, count = ks.asm(code)
-            except KsError as e:
-                print(e)
-                print(e.stat_count)
-                print(code[e.stat_count:e.stat_count + 10])
-                exit(0)
-        else:
-            encoding, count = ks.asm(code)
-
-        sc = ""
-        count = 0
-        out = ""
-        for i in encoding:
-            if self.cstyle:
-                out += ("\\x%02x" % i)
-            else:
-                out += ("%02x" % i)
-            sc += "%02x" % i
-
-            count += 1
-
-        return out
 
     @staticmethod
     def find_binary(data, strf, pos=0):

@@ -1,5 +1,7 @@
+import ctypes.util
 import os
 import sys
+from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
 
@@ -10,56 +12,51 @@ _xcb_cursor = os.path.join(BASE_DIR, 'packaging', 'linux_libs', 'libxcb-cursor.s
 if os.path.exists(_xcb_cursor):
     binaries.append((_xcb_cursor, '.'))
 
+for _libusb_cand in (
+    '/lib/x86_64-linux-gnu/libusb-1.0.so.0',
+    '/usr/lib/x86_64-linux-gnu/libusb-1.0.so.0',
+    '/usr/lib64/libusb-1.0.so.0',
+    ctypes.util.find_library('usb-1.0'),
+):
+    if _libusb_cand and os.path.exists(_libusb_cand):
+        binaries.append((os.path.realpath(_libusb_cand), '.'))
+        break
+
 datas = [
     (os.path.join(BASE_DIR, 'assets'), 'assets'),
 ]
 
-hiddenimports = [
-    'PySide6',
-    'PySide6.QtCore',
-    'PySide6.QtGui',
-    'PySide6.QtWidgets',
-    'serial',
-    'serial.tools',
-    'serial.tools.list_ports',
-    'usb',
-    'usb.core',
-    'usb.backend',
-    'usb.backend.libusb1',
-    'Crypto',
-    'Crypto.Cipher',
-    'Crypto.Hash',
-    'Crypto.PublicKey',
-    'Crypto.Signature',
-    'mtkclient',
-    'mtkclient.config',
-    'mtkclient.config.mtk_config',
-    'mtkclient.config.payloads',
-    'mtkclient.Library',
-    'mtkclient.Library.gui_utils',
-    'mtkclient.Library.mtk_class',
-    'mtkclient.Library.mtk_preloader',
-    'mtkclient.Library.error',
-    'mtkclient.Library.Port',
-    'mtkclient.Library.DA',
-    'mtkclient.Library.DA.daconfig',
-    'mtkclient.Library.DA.mtk_da_handler',
-    'mtkclient.Library.DA.mtk_daloader',
-    'mtkclient.Library.DA.xflash.xflash_lib',
-    'mtkclient.Library.Partitions',
-    'mtkclient.Library.Partitions.gpt',
-    'core',
-    'core.device_info',
-    'core.gold_resolver',
-    'core.scatter_parser',
-    'core.engine',
-    'core.paths',
-    'ui',
-    'ui.main_window',
-    'ui.material3_theme',
-    'ui.partition_table',
-    'ui.widgets',
-]
+hiddenimports = (
+    [
+        'PySide6',
+        'PySide6.QtCore',
+        'PySide6.QtGui',
+        'PySide6.QtWidgets',
+        'colorama',
+        'mtkclient',
+        'mtkclient.config',
+        'mtkclient.config.brom_config',
+        'mtkclient.config.mtk_config',
+        'mtkclient.config.payloads',
+        'mtkclient.config.usb_ids',
+        'mtkclient.Library',
+        'core',
+        'core.device_info',
+        'core.gold_resolver',
+        'core.scatter_parser',
+        'core.engine',
+        'core.paths',
+        'ui',
+        'ui.main_window',
+        'ui.material3_theme',
+        'ui.partition_table',
+        'ui.widgets',
+    ]
+    + collect_submodules('Crypto')
+    + collect_submodules('serial')
+    + collect_submodules('usb')
+    + collect_submodules('mtkclient')
+)
 
 a = Analysis(
     [os.path.join(BASE_DIR, 'app.py')],

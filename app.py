@@ -13,7 +13,48 @@ from core.paths import get_asset_path
 from ui.material3_theme import MATERIAL3_STYLE
 from ui.main_window import MainWindow
 
+
+def check_deps():
+    import logging
+    import colorama
+    import serial
+    import serial.tools.list_ports
+    import usb.core
+    import usb.util
+    import usb.backend.libusb1
+    from Crypto.Cipher import AES, PKCS1_OAEP
+    from Crypto.Hash import SHA256, CMAC
+    from Crypto.PublicKey import RSA
+    from Crypto.Util import Counter
+    from Crypto.Util.number import long_to_bytes, bytes_to_long
+    from core.gold_resolver import resolve_gold_da, resolve_gold_preloader, resolve_gold_lk, resolve_gold_kaeru
+    from mtkclient.config.mtk_config import MtkConfig
+    from mtkclient.Library.mtk_class import Mtk
+    from mtkclient.Library.DA.mtk_da_handler import DaHandler
+
+    for asset_path in (resolve_gold_da(), resolve_gold_preloader(), resolve_gold_lk(), resolve_gold_kaeru()):
+        if not os.path.exists(asset_path):
+            raise FileNotFoundError(f"Missing bundled asset: {asset_path}")
+
+    cfg = MtkConfig(loglevel=logging.INFO)
+    cfg.init_hwcode(0x989)
+    mtk = Mtk(config=cfg, loglevel=logging.INFO)
+    DaHandler(mtk, loglevel=logging.INFO)
+    mtk.daloader.daconfig.setup()
+    if mtk.daloader.daconfig.da_loader is None:
+        raise RuntimeError("Failed to initialize MT6833 DA loader")
+    mtk.daloader.set_da()
+    if mtk.port.cdc.backend is None:
+        raise RuntimeError("libusb-1.0 backend failed to initialize")
+    _ = (colorama, serial, usb, AES, PKCS1_OAEP, SHA256, CMAC, RSA, Counter, long_to_bytes, bytes_to_long)
+
+
 def main():
+    if "--check-deps" in sys.argv:
+        check_deps()
+        print("DEPS_OK")
+        sys.exit(0)
+
     os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "1"
     os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "1"
 
@@ -51,6 +92,7 @@ def main():
 
     window.show()
     sys.exit(app.exec())
+
 
 if __name__ == "__main__":
     main()

@@ -3,7 +3,7 @@ import logging
 import os
 from struct import unpack, pack
 
-from Cryptodome.Cipher import AES
+from Crypto.Cipher import AES
 
 from mtkclient.Library.Hardware.hwcrypto_sej import sej_cryptmode
 from mtkclient.Library.mtk_crypto import verify_checksum, SST_Get_NVRAM_SW_Key, nvram_keys

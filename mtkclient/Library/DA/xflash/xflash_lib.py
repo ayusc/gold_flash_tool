@@ -6,7 +6,7 @@ from binascii import hexlify
 from struct import pack, unpack
 from queue import Queue
 from threading import Thread
-from Cryptodome.Util.number import long_to_bytes
+from Crypto.Util.number import long_to_bytes
 
 from mtkclient.Library.Auth.sla import generate_da_sla_signature
 from mtkclient.Library.DA.storage import (UfsInfo, NorInfo, NandInfo,

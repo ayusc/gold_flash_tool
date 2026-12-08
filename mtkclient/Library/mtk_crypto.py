@@ -5,11 +5,11 @@ import os
 import sys
 from enum import Enum
 
-from Cryptodome.Cipher import AES
+from Crypto.Cipher import AES
 import hashlib
 
-from Cryptodome.PublicKey import RSA
-from Cryptodome.Util.number import long_to_bytes, bytes_to_long
+from Crypto.PublicKey import RSA
+from Crypto.Util.number import long_to_bytes, bytes_to_long
 
 from mtkclient.Library.gui_utils import structhelper_io
 

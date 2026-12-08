@@ -1,6 +1,6 @@
-from Cryptodome.Hash import SHA256
-from Cryptodome.Util.number import bytes_to_long, ceil_div, size, long_to_bytes
-from Cryptodome.Cipher import PKCS1_OAEP
+from Crypto.Hash import SHA256
+from Crypto.Util.number import bytes_to_long, ceil_div, size, long_to_bytes
+from Crypto.Cipher import PKCS1_OAEP
 
 
 def customized_sign(n, e, msg):

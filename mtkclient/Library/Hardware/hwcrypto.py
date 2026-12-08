@@ -1,7 +1,7 @@
 import logging
 import sys
 
-from Cryptodome.Cipher import AES
+from Crypto.Cipher import AES
 
 from mtkclient.Library.Hardware.hwcrypto_ssr import SSR, RpmbType
 from mtkclient.Library.mtk_crypto import decrypt_nvitem, encrypt_nvitem

@@ -1,5 +1,5 @@
-from Cryptodome.PublicKey import RSA
-from Cryptodome.Util.number import bytes_to_long
+from Crypto.PublicKey import RSA
+from Crypto.Util.number import bytes_to_long
 
 
 class SlaKey:

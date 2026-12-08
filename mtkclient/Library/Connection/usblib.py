@@ -124,7 +124,27 @@ class UsbClass(DeviceClass):
         self.queue = Queue()
         self.rxleft = bytearray()
         if sys.platform.startswith('freebsd') or sys.platform.startswith('linux') or sys.platform.startswith('darwin'):
-            self.backend = usb.backend.libusb1.get_backend(find_library=lambda x: "libusb-1.0.so")
+            import ctypes.util as _cu
+            import os as _os
+            _cands = []
+            if getattr(sys, 'frozen', False):
+                _meipass = getattr(sys, '_MEIPASS', _os.path.dirname(_os.path.abspath(sys.executable)))
+                _exe_dir = _os.path.dirname(_os.path.abspath(sys.executable))
+                for _d in (_meipass, _exe_dir, _os.path.join(_exe_dir, '_internal')):
+                    _p = _os.path.join(_d, 'libusb-1.0.so.0')
+                    if _os.path.exists(_p):
+                        _cands.append(_p)
+            _found = _cu.find_library('usb-1.0')
+            if _found:
+                _cands.append(_found)
+            _cands.extend(['libusb-1.0.so.0', 'libusb-1.0.so'])
+            self.backend = None
+            for _cand in _cands:
+                self.backend = usb.backend.libusb1.get_backend(find_library=lambda x, c=_cand: c)
+                if self.backend is not None:
+                    break
+            if self.backend is None:
+                self.backend = usb.backend.libusb1.get_backend()
         elif sys.platform.startswith('win32'):
             import os as _os
             _bundled = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))), 'Windows',
