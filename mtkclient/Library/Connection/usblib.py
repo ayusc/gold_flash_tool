@@ -124,6 +124,7 @@ class UsbClass(DeviceClass):
         self._usbdk_backend = None
         self._usbdk_checked = False
         self._driver_warned = False
+        self.last_driver_warning = None
         self.configuration = None
         self.queue = Queue()
         self.rxleft = bytearray()
@@ -507,13 +508,15 @@ class UsbClass(DeviceClass):
                 if self.vid is not None and self.pid is not None:
                     last_vid_pid = (self.vid, self.pid)
 
+        self.last_driver_warning = None
         if seen_blocked and not self._driver_warned:
             self._driver_warned = True
             vp = f" ({last_vid_pid[0]:04x}:{last_vid_pid[1]:04x})" if last_vid_pid else ""
-            self.warning(
+            self.last_driver_warning = (
                 f"MediaTek USB device{vp} detected, but Windows blocked raw USB access. "
-                "Install UsbDk (64-bit) + MediaTek USB VCOM Drivers, or install WinUSB via Zadig."
+                "Run as Administrator with UsbDk installed, or install WinUSB via Zadig."
             )
+            self.debug(self.last_driver_warning)
         else:
             self.debug("Couldn't detect the device. Is it connected ?")
         self.connected = False

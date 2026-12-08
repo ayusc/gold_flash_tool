@@ -27,6 +27,11 @@ class SerialClass(DeviceClass):
         super().__init__(loglevel, portconfig, devclass)
         self.is_serial = True
         self.device = None
+        self.portname = "DETECT"
+        self.port = None
+        self.vid = None
+        self.pid = None
+        self._port_ids = {}
         self.queue = Queue()
 
     def connect(self, ep_in=-1, ep_out=-1):
@@ -40,29 +45,28 @@ class SerialClass(DeviceClass):
                 if self.portname not in ports:
                     self.info("{} not in detected ports: {}".format(self.portname, ports))
                     return False
-                else:
-                    port = ports[ports.index(self.portname)]
+                port = ports[ports.index(self.portname)]
             else:
                 port = ports[0]
             self.debug("Got port: {}, initializing".format(port))
-            self.device = serial.Serial(port=port, baudrate=115200, bytesize=serial.EIGHTBITS,
+            self.device = serial.Serial(port=port, baudrate=921600, bytesize=serial.EIGHTBITS,
                                         parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
-                                        timeout=500,
+                                        timeout=0.5, write_timeout=0.5,
                                         xonxoff=False, dsrdtr=False, rtscts=False)
             self.portname = port
+            self.port = port
+            self.vid, self.pid = self._port_ids.get(port, (None, None))
         else:
             return False
         self.device._reset_input_buffer = _reset_input_buffer
         try:
-            self.device.open()
+            if not self.device.is_open:
+                self.device.open()
         except Exception as e:
             self.debug(e)
-            pass
         self.device._reset_input_buffer = _reset_input_buffer_org
-        self.connected = self.device.is_open
-        if self.connected:
-            return True
-        return False
+        self.connected = bool(self.device and self.device.is_open)
+        return self.connected
 
     def setportname(self, portname: str):
         self.portname = portname
@@ -93,21 +97,25 @@ class SerialClass(DeviceClass):
 
     def detectdevices(self):
         ids = []
+        self._port_ids = {}
         for port in serial.tools.list_ports.comports():
             for usbid in self.portconfig:
-                if "ttyUSB" in port.device or "ttyACM" in port.device:
-                    if port.device not in ids:
-                        ids.append(port.device)
-                elif port.vid == usbid and port.pid in self.portconfig[usbid]:
+                if port.vid == usbid and port.pid in self.portconfig[usbid]:
                     self.info(f"Detected {hex(port.vid)}:{hex(port.pid)} device at: {port.device}")
                     if port.device not in ids:
                         ids.append(port.device)
+                        self._port_ids[port.device] = (port.vid, port.pid)
+                elif ("ttyUSB" in port.device or "ttyACM" in port.device) and port.vid == usbid:
+                    if port.device not in ids:
+                        ids.append(port.device)
+                        self._port_ids[port.device] = (port.vid, port.pid)
         return sorted(ids)
 
     def set_line_coding(self, baudrate=None, parity=0, databits=8, stopbits=1):
-        self.device.baudrate = baudrate
-        self.device.parity = parity
-        self.device.stopbbits = stopbits
+        if baudrate is not None:
+            self.device.baudrate = baudrate
+        self.device.parity = serial.PARITY_NONE if parity == 0 else parity
+        self.device.stopbits = stopbits
         self.device.bytesize = databits
         self.debug("Linecoding set")
 
@@ -164,9 +172,6 @@ class SerialClass(DeviceClass):
             length = self.device.in_waiting
             if length == 0:
                 return b""
-        if self.xmlread:
-            if length > self.device.in_waiting:
-                length = self.device.in_waiting
         return self.usbread(resplen=length, maxtimeout=timeout)
 
     def get_device(self):

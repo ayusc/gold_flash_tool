@@ -23,20 +23,14 @@ class Port(metaclass=LogBase):
                                                                                   loglevel, mtk.config.gui)
         self.config = mtk.config
         self.mtk = mtk
-        self.serialportname = None
+        self.serialportname = serialportname
+        self.usb_cdc = UsbClass(portconfig=portconfig, loglevel=loglevel, devclass=10)
+        self.serial_cdc = SerialClass(portconfig=portconfig, loglevel=loglevel, devclass=10)
         if serialportname is not None and serialportname != "":
-            self.cdc = SerialClass(portconfig=portconfig, loglevel=loglevel, devclass=10)
+            self.cdc = self.serial_cdc
             self.cdc.setportname(serialportname)
         else:
-            self.cdc = UsbClass(portconfig=portconfig, loglevel=loglevel, devclass=10)
-        self.usbread = self.cdc.usbread
-        self.usbwrite = self.cdc.usbwrite
-        self.close = self.cdc.close
-        self.rdword = self.cdc.rdword
-        self.rword = self.cdc.rword
-        self.rbyte = self.cdc.rbyte
-        self.detectusbdevices = self.cdc.detectdevices
-        self.usbreadwrite = self.cdc.usbreadwrite
+            self.cdc = self.usb_cdc
 
         if loglevel == logging.DEBUG:
             logfilename = os.path.join("logs", "log.txt")
@@ -46,10 +40,45 @@ class Port(metaclass=LogBase):
         else:
             self.__logger.setLevel(logging.INFO)
 
+    def usbread(self, *args, **kwargs):
+        return self.cdc.usbread(*args, **kwargs)
+
+    def usbwrite(self, *args, **kwargs):
+        return self.cdc.usbwrite(*args, **kwargs)
+
+    def close(self, *args, **kwargs):
+        return self.cdc.close(*args, **kwargs)
+
+    def rdword(self, *args, **kwargs):
+        return self.cdc.rdword(*args, **kwargs)
+
+    def rword(self, *args, **kwargs):
+        return self.cdc.rword(*args, **kwargs)
+
+    def rbyte(self, *args, **kwargs):
+        return self.cdc.rbyte(*args, **kwargs)
+
+    def detectusbdevices(self, *args, **kwargs):
+        return self.cdc.detectdevices(*args, **kwargs)
+
+    def usbreadwrite(self, *args, **kwargs):
+        return self.cdc.usbreadwrite(*args, **kwargs)
+
     def wait_for_device(self, max_attempts=300, interval=2, wait=True):
         for attempt in range(max_attempts):
             try:
-                self.cdc.connected = self.cdc.connect()
+                if not self.serialportname:
+                    self.cdc = self.usb_cdc
+                    self.cdc.connected = self.cdc.connect()
+                if not self.cdc.connected and (self.serialportname or sys.platform.startswith('win32')):
+                    self.serial_cdc.setportname(self.serialportname or "DETECT")
+                    if self.serial_cdc.connect():
+                        self.cdc = self.serial_cdc
+                        self.mtk.serialportname = self.serial_cdc.portname
+                        self.info(f"Connected via Windows VCOM serial port: {self.serial_cdc.portname}")
+                if not self.cdc.connected and getattr(self.usb_cdc, "last_driver_warning", None):
+                    self.warning(self.usb_cdc.last_driver_warning)
+                    self.usb_cdc.last_driver_warning = None
             except Exception as err:
                 self.warning(f"USB enumeration error: {str(err)} - retrying...")
                 self.cdc.connected = False
@@ -58,50 +87,51 @@ class Port(metaclass=LogBase):
             if not wait:
                 return False
             if attempt == 0:
-                self.info("Waiting for device... plug the powered-off phone with USB cable (BROM mode)")
+                self.info("Waiting for device... plug the powered-off phone with USB cable (PreLoader mode)")
             elif attempt % 15 == 0:
                 self.info(f"Still waiting for device... ({attempt * interval}s elapsed)")
             time.sleep(interval)
         return False
 
-    def run_serial_handshake(self):
-        try:
-            if hasattr(self.cdc, 'ep_out'):
-                ep_out = self.cdc.EP_OUT.write
-            else:
-                ep_out = self.cdc.write
-        except Exception:
-            ep_out = self.cdc.write
-        try:
-            if hasattr(self.cdc, 'ep_in'):
-                ep_in = self.cdc.EP_IN.read
-            else:
-                ep_in = self.cdc.read
-        except Exception:
-            ep_in = self.cdc.read
+    def run_serial_handshake(self, retries=5):
+        ep_out = self.cdc.write
+        ep_in = self.cdc.read
+        self.cdc.set_line_coding(921600, 0, 8, 1)
+        self.cdc.setcontrollinestate(rts=True)
 
-        i = 0
         startcmd = b"\xa0\x0a\x50\x05"
-        length = len(startcmd)
-        try:
-            while i < length:
-                if ep_out(int.to_bytes(startcmd[i], 1, 'little')):
-                    v = ep_in(1, timeout=20)
-                    if len(v) == 1 and v[0] == ~(startcmd[i]) & 0xFF:
-                        i += 1
-                    else:
-                        i = 0
-            self.info("Device detected :)")
-            return True
-        except Exception as serr:
-            self.debug(str(serr))
-            time.sleep(0.005)
+        expected_echo = bytes(~b & 0xFF for b in startcmd)
+        brom_pids = [0x3, 0xF200, 0xD1E9, 0xD1E2, 0xD1EC, 0xD1DD]
+        if getattr(self.cdc, "pid", None) not in brom_pids:
+            ep_out(b"\xa0")
+
+        for _ in range(retries):
+            received = b""
+            try:
+                for byte in startcmd:
+                    if not ep_out(bytes([byte])):
+                        raise ValueError("Write failed")
+                    echo = ep_in(1, timeout=200)
+                    if len(echo) != 1 or echo[0] != (~byte & 0xFF):
+                        raise ValueError(f"Echo mismatch: got {echo!r}, expected {~byte & 0xFF:02x}")
+                    received += echo
+                if received == expected_echo:
+                    self.info("Device detected :)")
+                    return True
+            except Exception as serr:
+                self.debug(str(serr))
+                time.sleep(0.01)
+            try:
+                ep_in(None, timeout=50)
+            except Exception:
+                pass
         return False
 
     def serial_handshake(self, maxtries=None, loop=0):
+        if self.cdc.connected and self.run_serial_handshake():
+            self.info("Handshake successful.")
+            return True
         counter = 0
-        if not self.cdc.connected:
-            self.wait_for_device(max_attempts=1, wait=False)
         while 1:
             try:
                 if not self.cdc.connected:
@@ -127,15 +157,13 @@ class Port(metaclass=LogBase):
                         sys.stdout.write('\n')
                         loop = 0
                     loop += 1
-                    time.sleep(0.1)
+                    time.sleep(0.05)
                     sys.stdout.flush()
 
             except Exception as serr:
-                print(f"Handshake: {str(serr)}")
-                if "access denied" in str(serr):
+                if "access denied" in str(serr).lower():
                     self.warning(str(serr))
                 self.debug(str(serr))
-                pass
         return False
 
     def run_handshake(self, retries=5):
@@ -184,6 +212,8 @@ class Port(metaclass=LogBase):
         return False
 
     def handshake(self, maxtries=None, loop=0):
+        if self.cdc.connected and self.run_handshake():
+            return True
         counter = 0
 
         while not self.cdc.connected:

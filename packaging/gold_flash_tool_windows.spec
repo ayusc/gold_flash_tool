@@ -86,5 +86,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    uac_admin=True,
     icon=os.path.join(BASE_DIR, 'assets', 'icon.ico')
 )

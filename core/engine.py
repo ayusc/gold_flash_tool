@@ -214,13 +214,11 @@ class GoldEngine:
                                 if self.progress_callback:
                                     self.progress_callback(30, 100, "PreLoader handshake accepted! Reading SoC info...")
                                 break
-                except Exception:
-                    pass
+                except Exception as e:
+                    self.log("debug", f"Connect probe retry: {e}")
 
-                for _ in range(5):
-                    if self._cancel_requested:
-                        break
-                    time.sleep(0.05)
+                if not self._cancel_requested:
+                    time.sleep(0.03)
 
             if not connected_device or self._cancel_requested:
                 self.log("warning", "Device connection cancelled or aborted.")

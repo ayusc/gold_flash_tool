@@ -10,7 +10,6 @@ from mtkclient.Library.Auth.sla import generate_brom_sla_challenge
 from mtkclient.Library.settings import HwParam
 from mtkclient.Library.gui_utils import LogBase, logsetup, progress
 from mtkclient.Library.error import ErrorHandler
-from mtkclient.config.brom_config import DAmodes
 
 USBDL_BIT_EN = 0x00000001
 USBDL_BROM = 0x00000002
@@ -138,8 +137,6 @@ class Preloader(metaclass=LogBase):
             except OSError:
                 pass
         readsocid = self.config.readsocid
-        if self.config.chipconfig.damode == DAmodes.XML:
-            readsocid = True
         skipwdt = self.config.skipwdt
 
         self.info("Status: Waiting for PreLoader VCOM, please reconnect mobile/iot device to brom mode")
@@ -308,8 +305,6 @@ class Preloader(metaclass=LogBase):
                     self.write16(RTC_BASE + 0x74, 0x0001)
                     self.write16(RTC_BASE, 0x430E)
                     self.write16(RTC_BASE + 0x74, 0x0001)
-        if self.config.target_config["sla"] and self.config.chipconfig.damode == DAmodes.XML:
-            self.handle_sla(func=None, isbrom=self.config.is_brom)
         return True
 
     def dump_internal_flash(self, offset: int = 0, length: int = 0, step: int = 0,
@@ -676,7 +671,7 @@ class Preloader(metaclass=LogBase):
             if status < 0xFF:
                 bytestowrite = len(data)
                 pos = 0
-                maxoutsize = self.mtk.port.cdc.EP_IN.wMaxPacketSize
+                maxoutsize = self.mtk.port.cdc.get_write_packetsize()
                 while bytestowrite > 0:
                     size = min(bytestowrite, maxoutsize)
                     self.usbwrite(data[pos:pos + size])
@@ -889,10 +884,7 @@ class Preloader(metaclass=LogBase):
     def upload_data(self, data, gen_chksum):
         self.config.set_gui_status(self.config.tr("Uploading data."))
         bytestowrite = len(data)
-        if hasattr(self.mtk.port.cdc, 'EP_IN'):
-            maxinsize = self.mtk.port.cdc.EP_IN.wMaxPacketSize
-        else:
-            maxinsize = 0x400
+        maxinsize = self.mtk.port.cdc.get_read_packetsize()
         pos = 0
         while bytestowrite > 0:
             _sz = min(bytestowrite, maxinsize)
