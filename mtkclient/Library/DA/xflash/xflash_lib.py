@@ -1193,10 +1193,6 @@ class DAXFlash(metaclass=LogBase):
         return False
 
     def upload_da(self):
-        if not self.mtk.daloader.patch:
-            if (self.kamakiri_pl is not None and not self.mtk.config.chipconfig.damode == 6 and
-                    self.mtk.config.target_config["sbc"]):
-                self.kamakiri_pl.initbrom()
         if self.upload_da1():
             self.get_expire_date()
             self.set_reset_key(0x68)
