@@ -123,6 +123,8 @@ class UsbClass(DeviceClass):
         self._libusb_dll = None
         self._usbdk_backend = None
         self._usbdk_checked = False
+        self._libusb0_backend = None
+        self._libusb0_checked = False
         self._driver_warned = False
         self.last_driver_warning = None
         self.configuration = None
@@ -344,14 +346,23 @@ class UsbClass(DeviceClass):
             pass
         return None
 
+    def _get_libusb0_backend(self):
+        if self._libusb0_checked:
+            return self._libusb0_backend
+        self._libusb0_checked = True
+        if not sys.platform.startswith('win32'):
+            return None
+        try:
+            self._libusb0_backend = usb.backend.libusb0.get_backend()
+        except Exception:
+            self._libusb0_backend = None
+        return self._libusb0_backend
+
     def _get_fallback_backend(self):
         usbdk = self._get_usbdk_backend()
         if usbdk is not None:
             return usbdk
-        try:
-            return usb.backend.libusb0.get_backend()
-        except Exception:
-            return None
+        return self._get_libusb0_backend()
 
     def _find_matching_device(self, devices):
         for dev in devices:
@@ -360,11 +371,15 @@ class UsbClass(DeviceClass):
         return None
 
     def _open_with_backend(self, backend, ep_in, ep_out, devclass):
-        devices = usb.core.find(find_all=True, bDeviceClass=devclass, backend=backend) or []
-        dev = self._find_matching_device(devices)
-        if dev is None:
-            devices = usb.core.find(find_all=True, backend=backend) or []
-            dev = self._find_matching_device(devices)
+        dev = None
+        try:
+            for vid in self.portconfig:
+                devices = usb.core.find(find_all=True, idVendor=vid, backend=backend) or []
+                dev = self._find_matching_device(devices)
+                if dev is not None:
+                    break
+        except Exception:
+            return "not_found"
         if dev is None:
             return "not_found"
 
@@ -484,23 +499,25 @@ class UsbClass(DeviceClass):
         self.configuration = None
 
         backends = []
-        if self.backend is not None:
-            backends.append(self.backend)
         if sys.platform.startswith('win32'):
             usbdk = self._get_usbdk_backend()
-            if usbdk is not None and usbdk not in backends:
+            if usbdk is not None:
                 backends.append(usbdk)
-            try:
-                libusb0 = usb.backend.libusb0.get_backend()
-                if libusb0 is not None and libusb0 not in backends:
-                    backends.append(libusb0)
-            except Exception:
-                pass
+            if self.backend is not None and self.backend not in backends:
+                backends.append(self.backend)
+            libusb0 = self._get_libusb0_backend()
+            if libusb0 is not None and libusb0 not in backends:
+                backends.append(libusb0)
+        elif self.backend is not None:
+            backends.append(self.backend)
 
         seen_blocked = False
         last_vid_pid = None
         for backend in backends:
-            status = self._open_with_backend(backend, ep_in, ep_out, devclass)
+            try:
+                status = self._open_with_backend(backend, ep_in, ep_out, devclass)
+            except Exception:
+                status = "open_failed"
             if status == "ok":
                 return True
             if status == "open_failed":

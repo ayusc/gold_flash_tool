@@ -124,8 +124,10 @@ class SerialClass(DeviceClass):
         self.debug("Break set")
 
     def setcontrollinestate(self, rts=None, dtr=None, is_ftdi=False):
-        self.device.rts = rts
-        self.device.dtr = dtr
+        if rts is not None:
+            self.device.rts = bool(rts)
+        if dtr is not None:
+            self.device.dtr = bool(dtr)
         self.debug("Linecoding set")
 
     def write(self, command, pktsize=None):

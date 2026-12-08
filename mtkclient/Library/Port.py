@@ -66,22 +66,29 @@ class Port(metaclass=LogBase):
 
     def wait_for_device(self, max_attempts=300, interval=2, wait=True):
         for attempt in range(max_attempts):
-            try:
-                if not self.serialportname:
-                    self.cdc = self.usb_cdc
-                    self.cdc.connected = self.cdc.connect()
-                if not self.cdc.connected and (self.serialportname or sys.platform.startswith('win32')):
+            if not self.serialportname:
+                self.cdc = self.usb_cdc
+                try:
+                    self.cdc.connected = bool(self.cdc.connect())
+                except Exception as err:
+                    self.debug(f"USB connect error: {str(err)}")
+                    self.cdc.connected = False
+
+            if not self.cdc.connected and (self.serialportname or sys.platform.startswith('win32')):
+                try:
                     self.serial_cdc.setportname(self.serialportname or "DETECT")
                     if self.serial_cdc.connect():
                         self.cdc = self.serial_cdc
                         self.mtk.serialportname = self.serial_cdc.portname
                         self.info(f"Connected via Windows VCOM serial port: {self.serial_cdc.portname}")
-                if not self.cdc.connected and getattr(self.usb_cdc, "last_driver_warning", None):
-                    self.warning(self.usb_cdc.last_driver_warning)
-                    self.usb_cdc.last_driver_warning = None
-            except Exception as err:
-                self.warning(f"USB enumeration error: {str(err)} - retrying...")
-                self.cdc.connected = False
+                except Exception as err:
+                    self.debug(f"Serial connect error: {str(err)}")
+                    self.serial_cdc.connected = False
+
+            if not self.cdc.connected and getattr(self.usb_cdc, "last_driver_warning", None):
+                self.warning(self.usb_cdc.last_driver_warning)
+                self.usb_cdc.last_driver_warning = None
+
             if self.cdc.connected:
                 return True
             if not wait:
@@ -97,13 +104,18 @@ class Port(metaclass=LogBase):
         ep_out = self.cdc.write
         ep_in = self.cdc.read
         self.cdc.set_line_coding(921600, 0, 8, 1)
-        self.cdc.setcontrollinestate(rts=True)
+        self.cdc.setcontrollinestate(rts=True, dtr=True)
 
         startcmd = b"\xa0\x0a\x50\x05"
         expected_echo = bytes(~b & 0xFF for b in startcmd)
         brom_pids = [0x3, 0xF200, 0xD1E9, 0xD1E2, 0xD1EC, 0xD1DD]
         if getattr(self.cdc, "pid", None) not in brom_pids:
             ep_out(b"\xa0")
+            try:
+                ep_in(1, timeout=30)
+                ep_in(None, timeout=10)
+            except Exception:
+                pass
 
         for _ in range(retries):
             received = b""
@@ -172,7 +184,7 @@ class Port(metaclass=LogBase):
         maxinsize = self.cdc.EP_IN.wMaxPacketSize
 
         self.cdc.set_line_coding(921600, 0, 8, 1)
-        self.cdc.setcontrollinestate(rts=True)
+        self.cdc.setcontrollinestate(rts=True, dtr=True)
 
         startcmd = b"\xa0\x0a\x50\x05"
         expected_echo = bytes(~b & 0xFF for b in startcmd)
@@ -180,6 +192,10 @@ class Port(metaclass=LogBase):
         brom_pids = [0x3, 0xF200, 0xD1E9, 0xD1E2, 0xD1EC, 0xD1DD]
         if self.cdc.pid not in brom_pids:
             ep_out(b"\xa0")
+            try:
+                ep_in(maxinsize, timeout=30)
+            except Exception:
+                pass
 
         for attempt in range(retries):
             received = b""
