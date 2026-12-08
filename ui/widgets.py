@@ -9,6 +9,15 @@ from PySide6.QtGui import QColor, QImage, QPixmap, QTextCursor, qGray
 from ui.material3_theme import M3_PALETTE
 from core.paths import get_asset_path
 
+LOG_COLORS = {
+    "success": "#6EE7A0",
+    "info": "#8EC5FF",
+    "warning": "#FFD078",
+    "error": "#FF8F8F",
+    "debug": M3_PALETTE["text_tertiary"],
+}
+
+
 def monochrome_icon(name: str) -> QPixmap:
     source = QImage(get_asset_path(name))
     if source.isNull():
@@ -30,43 +39,32 @@ class StatusBadge(QLabel):
         self.set_idle("IDLE")
 
     def set_connected(self, text: str = "CONNECTED"):
-        self.setText(f"● {text}")
-        self.setStyleSheet("""
-            background-color: #292929;
-            color: #FFFFFF;
-            border: 1px solid #606060;
-            border-radius: 12px;
-            padding: 4px 14px;
-            font-weight: 700;
-            font-size: 11px;
-        """)
+        self._set_status(f"● {text}", LOG_COLORS["success"], "#14251B", "#2E6041")
 
     def set_idle(self, text: str = "IDLE"):
-        self.setText(f"○ {text}")
-        self.setStyleSheet("""
-            background-color: #151515;
-            color: #AAAAAA;
-            border: 1px solid #3D3D3D;
-            border-radius: 12px;
-            padding: 4px 14px;
-            font-weight: 700;
-            font-size: 11px;
-        """)
+        self._set_status(f"○ {text}", "#AAAAAA", "#151515", "#3D3D3D")
 
     def set_disconnected(self, text: str = "IDLE"):
         self.set_idle(text)
 
     def set_busy(self, text: str = "WAITING FOR DEVICE..."):
-        self.setText(f"◐ {text}")
-        self.setStyleSheet("""
-            background-color: #333333;
-            color: #E8E8E8;
-            border: 1px solid #777777;
+        self._set_status(f"◐ {text}", LOG_COLORS["warning"], "#2C2111", "#634B24")
+
+    def set_error(self, text: str = "CONNECTION FAILED"):
+        self._set_status(f"! {text}", LOG_COLORS["error"], "#2D1818", "#693636")
+
+    def _set_status(self, text: str, color: str, background: str, border: str):
+        self.setText(text)
+        self.setStyleSheet(f"""
+            background-color: {background};
+            color: {color};
+            border: 1px solid {border};
             border-radius: 12px;
             padding: 4px 14px;
             font-weight: 700;
             font-size: 11px;
         """)
+
 
 class M3Card(QFrame):
     def __init__(self, title: str = "", subtitle: str = "", parent=None):
@@ -168,14 +166,7 @@ class LogTerminal(QPlainTextEdit):
         self.setMaximumBlockCount(3000)
 
     def append_log(self, level: str, message: str):
-        colors = {
-            "success": "#6EE7A0",
-            "info": "#8EC5FF",
-            "warning": "#FFD078",
-            "error": "#FF8F8F",
-            "debug": M3_PALETTE["text_tertiary"],
-        }
-        color = colors.get(level.lower(), M3_PALETTE["text_primary"])
+        color = LOG_COLORS.get(level.lower(), M3_PALETTE["text_primary"])
         prefix = escape(level.upper())
         body = escape(message).replace("\n", "<br>")
         self.appendHtml(
