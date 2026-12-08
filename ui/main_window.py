@@ -1466,6 +1466,7 @@ class MainWindow(QMainWindow):
                 self._select_section(2)
             else:
                 self._update_connection_ui(False)
+                self.status_badge.set_error()
                 self.status_label.setText("Connection failed. Check USB and try again.")
 
         elif task_type == "flash_firmware":
