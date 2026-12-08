@@ -1,39 +1,16 @@
 @echo off
-echo ========================================================
-echo        Building GOLD FLASH TOOL for Windows (.exe)
-echo               Created by Ayus Chatterjee
-echo ========================================================
-echo.
+setlocal
 
 cd /d "%~dp0.."
 
-echo Checking Python installation...
-python --version
-if errorlevel 1 (
-    echo [ERROR] Python is not installed or not in PATH! Please install Python 3.10+
-    pause
+echo === Packaging Gold Flash Tool into Windows EXE ===
+
+python --version >nul 2>&1 || (
+    echo Error: Python 3.10+ is required in PATH.
     exit /b 1
 )
 
-echo.
-echo Installing required build dependencies...
-pip install -r requirements.txt
-pip install pyinstaller
+pip install -r requirements.txt pyinstaller || exit /b 1
+pyinstaller packaging\gold_flash_tool_windows.spec --distpath dist --workpath build -y || exit /b 1
 
-echo.
-echo Building Standalone Executable with PyInstaller...
-pyinstaller packaging\gold_flash_tool_windows.spec --distpath dist --workpath build -y
-
-if errorlevel 1 (
-    echo.
-    echo [ERROR] PyInstaller build failed!
-    pause
-    exit /b 1
-)
-
-echo.
-echo ========================================================
-echo [SUCCESS] Windows Standalone Executable created!
-echo File location: dist\GoldFlashTool.exe
-echo ========================================================
-pause
+echo Windows EXE created at dist\GoldFlashTool.exe
