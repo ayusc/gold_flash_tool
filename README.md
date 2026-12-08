@@ -2,6 +2,9 @@
 
 MTK Preloader Flash tool for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (`gold` and `iron`) devices. It connects to a powered-off phone over MediaTek Preloader USB.
 
+> [!CAUTION]
+> Flash and erase operations can make a device unbootable or destroy data. Back up important files before changing partitions, confirm the firmware matches your exact device, and keep the USB cable connected until the operation finishes.
+
 ## Features
 
 | Section | What you can do |
@@ -12,9 +15,6 @@ MTK Preloader Flash tool for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, a
 | **Quick tools** | Back up available critical partitions, including NVRAM and NVDATA. Export the GPT layout as JSON, perform a factory reset, or access the **bootloader unlock** and lock-state spoofing features. |
 | **Console** | Logs and transfer progress. |
 | **Credits and updates** | View project contributors and check for new releases from the app header. |
-
-> [!CAUTION]
-> Flash and erase operations can make a device unbootable or destroy data. Back up important files before changing partitions, confirm the firmware matches your exact device, and keep the USB cable connected until the operation finishes.
 
 ## Requirements, Download and Installation
 
@@ -80,7 +80,7 @@ If the phone is detected but the connection fails, check the **Console** for the
 
 ## Credits
 
-- [Ayus](https://github.com/ayusc) — Authentication bypass and bootloader unlock work.
+- [Ayus](https://github.com/ayusc) — Authentication bypass and bootloader unlock exploit.
 - [bkerler](https://github.com/bkerler) — Author of [MTK Client](https://github.com/bkerler/mtkclient), which Gold Flash Tool uses in modified form.
 - [ukriu](https://github.com/ukriu) — User interface development & other misc changes.
 
