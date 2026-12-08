@@ -121,6 +121,10 @@ class UsbClass(DeviceClass):
         self.EP_OUT = None
         self.is_serial = False
         self._libusb_dll = None
+        self._usbdk_backend = None
+        self._usbdk_checked = False
+        self._driver_warned = False
+        self.configuration = None
         self.queue = Queue()
         self.rxleft = bytearray()
         if sys.platform.startswith('freebsd') or sys.platform.startswith('linux') or sys.platform.startswith('darwin'):
@@ -315,78 +319,82 @@ class UsbClass(DeviceClass):
     def flush(self):
         return
 
-    def _get_fallback_backend(self):
-        backend = usb.backend.libusb0.get_backend()
-        if backend is not None:
-            return backend
-        if self._libusb_dll is None:
+    def _get_usbdk_backend(self):
+        if self._usbdk_checked:
+            return self._usbdk_backend
+        self._usbdk_checked = True
+        if not sys.platform.startswith('win32'):
+            return None
+        lib = getattr(usb.backend.libusb1, '_lib', None)
+        if lib is None:
             return None
         try:
-            backend = usb.backend.libusb1.get_backend(find_library=lambda x: self._libusb_dll)
-            if backend is not None:
-                backend.lib.libusb_set_option.argtypes = [c_void_p, c_int]
-                backend.lib.libusb_set_option(backend.ctx, 1)
+            b = usb.backend.libusb1._LibUSB(lib)
+            b.lib.libusb_set_option.restype = c_int
+            b.lib.libusb_set_option.argtypes = [c_void_p, c_int]
+            if b.lib.libusb_set_option(b.ctx, 1) == 0:
+                self._usbdk_backend = b
+                return self._usbdk_backend
+            try:
+                b.lib.libusb_exit(b.ctx)
+            except Exception:
+                pass
+        except Exception:
+            pass
+        return None
+
+    def _get_fallback_backend(self):
+        usbdk = self._get_usbdk_backend()
+        if usbdk is not None:
+            return usbdk
+        try:
+            return usb.backend.libusb0.get_backend()
         except Exception:
             return None
-        return backend
 
-    def connect(self, ep_in=-1, ep_out=-1, devclass=0x2):
-        if self.connected:
-            self.close()
-            self.connected = False
-        self.device = None
-        self.EP_OUT = None
-        self.EP_IN = None
-        def find_matching_device(devices):
-            for dev in list(filter(lambda x: x.idVendor in [0x0E8D, 0x1004, 0x22d9, 0x0FCE], devices)):
-                if dev.idVendor in self.portconfig and dev.idProduct in self.portconfig[dev.idVendor]:
-                    return dev
-            return None
+    def _find_matching_device(self, devices):
+        for dev in devices:
+            if dev.idVendor in self.portconfig and dev.idProduct in self.portconfig[dev.idVendor]:
+                return dev
+        return None
 
-        devices = usb.core.find(find_all=True, bDeviceClass=devclass, backend=self.backend)
-        dev = find_matching_device(devices)
+    def _open_with_backend(self, backend, ep_in, ep_out, devclass):
+        devices = usb.core.find(find_all=True, bDeviceClass=devclass, backend=backend) or []
+        dev = self._find_matching_device(devices)
         if dev is None:
-            devices = usb.core.find(find_all=True, backend=self.backend)
-            dev = find_matching_device(devices)
-        if dev is not None:
-            self.device = dev
-            self.vid = dev.idVendor
-            self.pid = dev.idProduct
-            self.interface = self.portconfig[dev.idVendor][dev.idProduct]
-        if self.device is None:
-            self.debug("Couldn't detect the device. Is it connected ?")
-            return False
+            devices = usb.core.find(find_all=True, backend=backend) or []
+            dev = self._find_matching_device(devices)
+        if dev is None:
+            return "not_found"
+
+        self.device = dev
+        self.vid = dev.idVendor
+        self.pid = dev.idProduct
+        self.interface = self.portconfig[dev.idVendor][dev.idProduct]
+        self.configuration = None
+
         try:
             self.configuration = self.device.get_active_configuration()
-        except usb.core.USBError as e:
-            if e.strerror == "Configuration not set":
-                try:
-                    self.device.set_configuration()
-                    self.configuration = self.device.get_active_configuration()
-                except usb.core.USBError:
-                    pass
-            if self.configuration is None and e.errno == 13:
-                backend = self._get_fallback_backend()
-                if backend is not None:
-                    try:
-                        device = usb.core.find(idVendor=self.vid, idProduct=self.pid, backend=backend)
-                        if device is not None:
-                            try:
-                                device.set_configuration()
-                            except usb.core.USBError:
-                                pass
-                            self.backend = backend
-                            self.device = device
-                            self.configuration = device.get_active_configuration()
-                            self.info("Access denied with default backend, connected via fallback backend.")
-                    except usb.core.USBError as e2:
-                        self.debug(f"Fallback backend failed: {str(e2)}")
+        except (usb.core.USBError, NotImplementedError, OSError):
+            try:
+                self.device.set_configuration()
+                self.configuration = self.device.get_active_configuration()
+            except (usb.core.USBError, NotImplementedError, OSError):
+                self.configuration = None
+
         if self.configuration is None:
-            self.error("Couldn't get device configuration.")
-            return False
+            try:
+                usb.util.dispose_resources(self.device)
+            except Exception:
+                pass
+            self.device = None
+            return "open_failed"
+
         if self.interface == -1:
             for interfacenum in range(0, self.configuration.bNumInterfaces):
                 itf = usb.util.find_descriptor(self.configuration, bInterfaceNumber=interfacenum)
+                if itf is None:
+                    continue
                 if self.devclass != -1:
                     if itf.bInterfaceClass == self.devclass:
                         self.interface = interfacenum
@@ -398,52 +406,116 @@ class UsbClass(DeviceClass):
                 self.interface = 0
                 self.debug("No interface matched devclass, using interface 0.")
 
-        self.debug(self.configuration)
-        if self.interface > self.configuration.bNumInterfaces:
-            print("Invalid interface, max number is %d" % self.configuration.bNumInterfaces)
-            return False
-
-        if self.interface != -1:
-            itf = usb.util.find_descriptor(self.configuration, bInterfaceNumber=self.interface)
+        if self.interface >= self.configuration.bNumInterfaces:
             try:
-                if self.device.is_kernel_driver_active(0):
-                    self.debug("Detaching kernel driver")
-                    self.device.detach_kernel_driver(0)
-            except Exception as err:
-                self.debug(f"No kernel driver supported: {str(err)}")
+                usb.util.dispose_resources(self.device)
+            except Exception:
+                pass
+            self.device = None
+            return "open_failed"
+
+        itf = usb.util.find_descriptor(self.configuration, bInterfaceNumber=self.interface)
+        if itf is None:
+            try:
+                usb.util.dispose_resources(self.device)
+            except Exception:
+                pass
+            self.device = None
+            return "open_failed"
+
+        if not sys.platform.startswith('win32'):
+            for iface_idx in ({0, self.interface} if self.interface != 0 else {self.interface}):
+                try:
+                    if self.device.is_kernel_driver_active(iface_idx):
+                        self.device.detach_kernel_driver(iface_idx)
+                except Exception:
+                    pass
+
+        if self.interface != 0:
             try:
                 usb.util.claim_interface(self.device, 0)
             except Exception:
                 pass
 
-            self.debug(self.configuration)
+        try:
+            usb.util.claim_interface(self.device, self.interface)
+        except (usb.core.USBError, NotImplementedError, OSError):
             try:
-                if self.device.is_kernel_driver_active(self.interface):
-                    self.debug("Detaching kernel driver")
-                    self.device.detach_kernel_driver(self.interface)
-            except Exception as err:
-                self.debug(f"No kernel driver supported: {str(err)}")
-            try:
-                if self.interface != 0:
-                    usb.util.claim_interface(self.device, self.interface)
+                usb.util.dispose_resources(self.device)
             except Exception:
-                return False
+                pass
+            self.device = None
+            return "open_failed"
 
-            self.EP_OUT = ep_out
-            self.EP_IN = ep_in
-            if ep_out == -1:
-                self.EP_OUT = usb.util.find_descriptor(itf,
-                                                       custom_match=lambda xe:
-                                                       usb.util.endpoint_direction(xe.bEndpointAddress) ==
-                                                       usb.util.ENDPOINT_OUT)
-            if ep_in == -1:
-                self.EP_IN = usb.util.find_descriptor(itf,
-                                                      custom_match=lambda xe:
-                                                      usb.util.endpoint_direction(xe.bEndpointAddress) ==
-                                                      usb.util.ENDPOINT_IN)
-            self.connected = True
-            return True
-        print("Couldn't find CDC interface. Aborting.")
+        self.EP_OUT = ep_out
+        self.EP_IN = ep_in
+        if ep_out == -1:
+            self.EP_OUT = usb.util.find_descriptor(
+                itf,
+                custom_match=lambda xe: usb.util.endpoint_direction(xe.bEndpointAddress) == usb.util.ENDPOINT_OUT
+            )
+        if ep_in == -1:
+            self.EP_IN = usb.util.find_descriptor(
+                itf,
+                custom_match=lambda xe: usb.util.endpoint_direction(xe.bEndpointAddress) == usb.util.ENDPOINT_IN
+            )
+
+        if self.EP_OUT is None or self.EP_IN is None:
+            try:
+                usb.util.dispose_resources(self.device)
+            except Exception:
+                pass
+            self.device = None
+            return "open_failed"
+
+        self.backend = backend
+        self.connected = True
+        self._driver_warned = False
+        return "ok"
+
+    def connect(self, ep_in=-1, ep_out=-1, devclass=0x2):
+        if self.connected:
+            self.close()
+            self.connected = False
+        self.device = None
+        self.EP_OUT = None
+        self.EP_IN = None
+        self.configuration = None
+
+        backends = []
+        if self.backend is not None:
+            backends.append(self.backend)
+        if sys.platform.startswith('win32'):
+            usbdk = self._get_usbdk_backend()
+            if usbdk is not None and usbdk not in backends:
+                backends.append(usbdk)
+            try:
+                libusb0 = usb.backend.libusb0.get_backend()
+                if libusb0 is not None and libusb0 not in backends:
+                    backends.append(libusb0)
+            except Exception:
+                pass
+
+        seen_blocked = False
+        last_vid_pid = None
+        for backend in backends:
+            status = self._open_with_backend(backend, ep_in, ep_out, devclass)
+            if status == "ok":
+                return True
+            if status == "open_failed":
+                seen_blocked = True
+                if self.vid is not None and self.pid is not None:
+                    last_vid_pid = (self.vid, self.pid)
+
+        if seen_blocked and not self._driver_warned:
+            self._driver_warned = True
+            vp = f" ({last_vid_pid[0]:04x}:{last_vid_pid[1]:04x})" if last_vid_pid else ""
+            self.warning(
+                f"MediaTek USB device{vp} detected, but Windows blocked raw USB access. "
+                "Install UsbDk (64-bit) + MediaTek USB VCOM Drivers, or install WinUSB via Zadig."
+            )
+        else:
+            self.debug("Couldn't detect the device. Is it connected ?")
         self.connected = False
         return False
 
