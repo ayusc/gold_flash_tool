@@ -533,7 +533,7 @@ class MainWindow(QMainWindow):
         card_lock = ActionCard(
             "icon_lock.png",
             "Spoof Lock State",
-            "Flash bundled preloader & gold-kaeru.bin to both slots and wipe userdata/metadata to spoof locked state",
+            "Spoofs your bootloader state as locked to TEE",
             button_text="Spoof Lock",
             is_danger=True,
             parent=self
@@ -1228,12 +1228,12 @@ class MainWindow(QMainWindow):
 
         reply = QMessageBox.warning(
             self, "Spoof Lock State",
-            "This will flash the bundled preloader and gold-kaeru.bin to both slots (a/b) "
-            "and wipe userdata & metadata.\n\n"
-            "All your data will be permanently erased (ensure stock firmware is installed). Proceed with Spoof Lock State?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            "This process will erase your data completely !\n"
+            "Please backup your data beforehand and then click on OK\n"
+            "Your bootloader must be unlocked for using this function !",
+            QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel
         )
-        if reply != QMessageBox.Yes:
+        if reply != QMessageBox.Ok:
             return
 
         self.status_label.setText("Spoofing Lock State...")
@@ -1364,11 +1364,6 @@ class MainWindow(QMainWindow):
         elif task_type == "unlock_bl":
             if success:
                 self.status_label.setText("Bootloader Unlocked Successfully!")
-                QMessageBox.information(
-                    self, "Bootloader Unlocked",
-                    "Bootloader has been UNLOCKED in DA mode!\n"
-                    "(Preloader & unlocked LK flashed to both slots, dm-verity warning patched, userdata & metadata wiped — no Fastboot steps required.)"
-                )
             else:
                 self.status_label.setText("Bootloader Unlock Failed.")
                 QMessageBox.warning(self, "Unlock Failed", "Bootloader unlock failed. See Live Console for details.")
@@ -1376,10 +1371,6 @@ class MainWindow(QMainWindow):
         elif task_type == "lock_bl":
             if success:
                 self.status_label.setText("Spoof Lock State Completed!")
-                QMessageBox.information(
-                    self, "Spoof Lock State Complete",
-                    "Preloader and gold-kaeru.bin have been flashed to both slots and userdata/metadata wiped."
-                )
             else:
                 self.status_label.setText("Spoof Lock State Failed.")
                 QMessageBox.warning(self, "Spoof Lock State Failed", "Spoof Lock State failed. See Live Console for details.")
