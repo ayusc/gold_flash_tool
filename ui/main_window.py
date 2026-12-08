@@ -335,7 +335,7 @@ class MainWindow(QMainWindow):
         self.row_hwcode = InfoRow("HW Code / Subcode", "-")
         self.row_hwver = InfoRow("HW Version / SW Version", "-")
         self.row_sec = InfoRow("Security Config", "-")
-        self.row_sla = InfoRow("SLA Status", "-")
+        self.row_sla = InfoRow("SoC ID", "-")
         self.row_protocol = InfoRow("Connection Protocol", "-")
 
         self.hw_card.add_widget(self.row_cpu)
@@ -712,6 +712,7 @@ class MainWindow(QMainWindow):
             self.row_hwver.set_value("-")
             self.row_sec.set_value("-")
             self.row_sla.set_value("-")
+            self.row_sla.val_lbl.setToolTip("")
             self.row_protocol.set_value("-")
             self.row_st_type.set_value("-")
             self.row_st_vendor.set_value("-")
@@ -1440,7 +1441,13 @@ class MainWindow(QMainWindow):
                 self.row_hwcode.set_value(f"{info.hw_code} / {info.hw_sub_code}")
                 self.row_hwver.set_value(f"{info.hw_ver} / {info.sw_ver}")
                 self.row_sec.set_value(f"SBC: {info.sbc_enabled} | SLA: {info.sla_enabled} | DAA: {info.daa_enabled}")
-                self.row_sla.set_value("BYPASSED (Remote Policy Signature)")
+                soc_id = (info.soc_id or "").strip()
+                if len(soc_id) > 24:
+                    self.row_sla.set_value(f"{soc_id[:12]}...{soc_id[-12:]}")
+                    self.row_sla.val_lbl.setToolTip(soc_id)
+                else:
+                    self.row_sla.set_value(soc_id or "-")
+                    self.row_sla.val_lbl.setToolTip("")
                 self.row_protocol.set_value(info.connection_mode)
 
                 self.row_st_type.set_value(info.storage.storage_type)
