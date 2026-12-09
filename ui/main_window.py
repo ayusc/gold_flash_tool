@@ -639,7 +639,6 @@ class MainWindow(QMainWindow):
             "Format Userdata, Metadata & Cache (Factory Reset)",
             "Completely wipes user storage, app data, cache, and encryption metadata to factory default. Fixes bootloops caused by dirty flashes.",
             button_text="Wipe Data",
-            is_danger=True,
             parent=self
         )
         card_wipe.clicked.connect(self._quick_format_userdata)
@@ -660,7 +659,6 @@ class MainWindow(QMainWindow):
             "Spoof Lock State",
             "Spoofs your bootloader state as locked to TEE",
             button_text="Spoof Lock",
-            is_danger=True,
             parent=self
         )
         card_lock.clicked.connect(self._quick_lock_bl)
@@ -695,6 +693,11 @@ class MainWindow(QMainWindow):
         )
         card_gpt.clicked.connect(self._quick_export_gpt)
         cards_layout.addWidget(card_gpt)
+
+        buttons = [card.btn for card in (card_wipe, card_unlock, card_lock, card_slot, card_efs, card_gpt)]
+        button_width = max(button.sizeHint().expandedTo(button.minimumSize()).width() for button in buttons)
+        for button in buttons:
+            button.setFixedWidth(button_width)
 
         cards_layout.addStretch()
         scroll.setWidget(container)

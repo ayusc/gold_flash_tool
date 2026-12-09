@@ -116,7 +116,7 @@ class InfoRow(QWidget):
 class ActionCard(QFrame):
     clicked = Signal()
 
-    def __init__(self, icon_name: str, title: str, description: str, button_text: str = "Execute", is_danger: bool = False, parent=None):
+    def __init__(self, icon_name: str, title: str, description: str, button_text: str = "Execute", parent=None):
         super().__init__(parent)
         self.setObjectName("ActionCardFrame")
         layout = QHBoxLayout(self)
@@ -154,8 +154,6 @@ class ActionCard(QFrame):
         self.btn = QPushButton(button_text)
         self.btn.setMinimumWidth(150)
         self.btn.setFixedHeight(38)
-        if is_danger:
-            self.btn.setProperty("class", "DangerButton")
         self.btn.clicked.connect(self.clicked.emit)
         layout.addWidget(self.btn)
 
