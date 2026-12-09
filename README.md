@@ -1,6 +1,6 @@
 # Gold Flash Tool
 
-Desktop flashing and servicing utility for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (`gold` / `iron`, MediaTek Dimensity 6080 / MT6833). Connects directly over MediaTek Preloader USB without needing fastboot or an authorized Xiaomi account.
+Desktop flashing utility for **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (gold/iron). Connects directly over MediaTek Preloader USB without needing fastboot or an authorized Xiaomi account.
 
 > [!CAUTION]
 > Flashing, erasing, or modifying bootloader partitions can brick your device or wipe user data. Back up critical partitions before making changes, double-check that any firmware matches your exact device model, and do not unplug the USB cable while an operation is running.
@@ -104,7 +104,7 @@ If the port shows up briefly and drops or fails the handshake, check the **Conso
 ## Credits
 
 - [Ayus](https://github.com/ayusc) — Authentication bypass, DA integration, and bootloader unlock exploit.
-- [bkerler](https://github.com/bkerler) — Author of [mtkclient](https://github.com/bkerler/mtkclient), which Gold Flash Tool builds on in modified form.
+- [bkerler](https://github.com/bkerler) — Author of [mtkclient](https://github.com/bkerler/mtkclient), on top of which the tool is built.
 - [ukriu](https://github.com/ukriu) — UI development and general improvements.
 
 ## License
