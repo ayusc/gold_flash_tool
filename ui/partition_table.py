@@ -105,7 +105,6 @@ class PartitionTableWidget(QWidget):
         action_bar.addStretch()
 
         self.btn_read = QPushButton("Read selected")
-        self.btn_read.setProperty("class", "PrimaryButton")
         self.btn_read.clicked.connect(self._on_read_clicked)
         action_bar.addWidget(self.btn_read)
 
@@ -114,9 +113,13 @@ class PartitionTableWidget(QWidget):
         action_bar.addWidget(self.btn_write)
 
         self.btn_erase = QPushButton("Erase selected")
-        self.btn_erase.setProperty("class", "DangerButton")
         self.btn_erase.clicked.connect(self._on_erase_clicked)
         action_bar.addWidget(self.btn_erase)
+
+        buttons = (self.btn_read, self.btn_write, self.btn_erase)
+        button_width = max(button.sizeHint().width() for button in buttons)
+        for button in buttons:
+            button.setFixedWidth(button_width)
 
         summary.add_layout(action_bar)
         layout.addWidget(summary)
