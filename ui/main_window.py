@@ -723,8 +723,6 @@ class MainWindow(QMainWindow):
         menu.setMinimumWidth(max(180, self.btn_reboot.width()))
         options = (
             ("Fastboot", "fastboot"),
-            ("Fastbootd", "fastbootd"),
-            ("Recovery", "recovery"),
             ("System", "system"),
         )
         for label, mode in options:

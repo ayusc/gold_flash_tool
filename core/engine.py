@@ -823,54 +823,9 @@ class GoldEngine:
         self.log("success", "Spoof Lock State completed !")
         return True
 
-    def _write_misc_bcb_command(self, command: bytes, only_if_present: bool = False) -> bool:
-        target = next((p for p in self.device_info.partitions if p.name.lower() in ["misc", "para"]), None)
-        if not target:
-            msg = "Neither misc nor para partition found in GPT table."
-            if only_if_present:
-                self.log("warning", f"{msg} Skipping BCB clear.")
-            else:
-                self.log("error", msg)
-            return False
-
-        buf_len = max(4096, getattr(self.device_info.storage, "block_size", 4096) or 4096)
-        data = self.mtk.daloader.readflash(
-            addr=target.offset_bytes,
-            length=buf_len,
-            filename="",
-            parttype="user",
-            display=False,
-        )
-        if not data or len(data) < 2048:
-            self.log("error", f"Failed to read BCB header from [{target.name}] partition.")
-            return False
-
-        cur_cmd = bytes(data[:32]).split(b"\x00", 1)[0]
-        if only_if_present and not (
-            cur_cmd in (b"boot-recovery", b"boot-fastboot") or cur_cmd.startswith(b"bootonce-")
-        ):
-            return True
-
-        buf = bytearray(data)
-        buf[0:32] = command[:31].ljust(32, b"\x00")
-        ok = self.mtk.daloader.writeflash(
-            addr=target.offset_bytes,
-            length=len(buf),
-            wdata=bytes(buf),
-            parttype="user",
-            display=False,
-            partname="",
-        )
-        if not ok:
-            self.log("error", f"Failed to write BCB command to [{target.name}] partition.")
-            return False
-        cmd_desc = command.decode("ascii", errors="ignore") or "<cleared>"
-        self.log("info", f"Updated [{target.name}] BCB command to '{cmd_desc}'.")
-        return True
-
     def reboot_device(self, mode: str = "system") -> bool:
         mode = (mode or "system").strip().lower()
-        if mode not in ("fastboot", "fastbootd", "recovery", "system"):
+        if mode not in ("fastboot", "system"):
             self.log("error", f"Unsupported reboot mode: {mode}")
             return False
 
@@ -883,37 +838,17 @@ class GoldEngine:
         from mtkclient.Library.DA.mtk_daloader import DAloader
         from mtkclient.Library.meta import META
 
-        label_map = {
-            "fastboot": "Fastboot",
-            "fastbootd": "Fastbootd",
-            "recovery": "Recovery",
-            "system": "System",
-        }
-        label = label_map[mode]
+        label = "Fastboot" if mode == "fastboot" else "System"
         self.log("info", f"Preparing to reboot device to {label}...")
         if self.progress_callback:
             self.progress_callback(25, 100, f"Preparing reboot to {label}...")
 
         try:
-            if mode == "recovery":
-                if not self._write_misc_bcb_command(b"boot-recovery"):
-                    return False
-                if self.progress_callback:
-                    self.progress_callback(70, 100, "Sending DA reboot command (Recovery)...")
-                ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
-            elif mode == "fastbootd":
-                if not self._write_misc_bcb_command(b"boot-fastboot"):
-                    return False
-                if self.progress_callback:
-                    self.progress_callback(70, 100, "Sending DA reboot command (Fastbootd)...")
-                ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
-            elif mode == "system":
-                self._write_misc_bcb_command(b"", only_if_present=True)
+            if mode == "system":
                 if self.progress_callback:
                     self.progress_callback(70, 100, "Sending DA reboot command (System)...")
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
             else:
-                self._write_misc_bcb_command(b"", only_if_present=True)
                 if self.progress_callback:
                     self.progress_callback(45, 100, "Sending DA fastboot reboot command...")
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.FASTBOOT)
