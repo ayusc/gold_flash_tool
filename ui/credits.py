@@ -10,6 +10,7 @@ CONTRIBUTORS = (
     ("Ayus", "ayusc", "Authentication bypass, DA integration, and bootloader unlock exploit."),
     ("bkerler", "bkerler", "Author of mtkclient, on top of which the tool is built."),
     ("ukriu", "ukriu", "UI development and general improvements."),
+    ("R0rt1z2", "R0rt1z2", "For kaeru and liblk."),
 )
 
 
