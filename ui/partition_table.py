@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from typing import List, Dict
 from core.device_info import PartitionInfo, format_size
-from ui.widgets import M3Card
+from ui.widgets import M3Card, SelectionHeader
 
 class PartitionTableWidget(QWidget):
     read_requested = Signal(list)
@@ -26,28 +26,20 @@ class PartitionTableWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        ctrl_bar = QHBoxLayout()
-        ctrl_bar.setSpacing(10)
-
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Search partitions…")
         self.search_edit.setAccessibleName("Search partitions by name")
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._filter_table)
-        ctrl_bar.addWidget(self.search_edit, stretch=2)
-
-        self.btn_sel_all = QPushButton("Select visible")
-        self.btn_sel_all.clicked.connect(self._select_all)
-        ctrl_bar.addWidget(self.btn_sel_all)
-
-        self.btn_sel_none = QPushButton("Clear selection")
-        self.btn_sel_none.clicked.connect(self._select_none)
-        ctrl_bar.addWidget(self.btn_sel_none)
-
-        layout.addLayout(ctrl_bar)
+        layout.addWidget(self.search_edit)
 
         self.table = QTableWidget()
         self.table.setColumnCount(8)
+        self.selection_header = SelectionHeader(self.table, "Select visible partitions")
+        self.table.setHorizontalHeader(self.selection_header)
+        self.selection_header.selection_requested.connect(
+            lambda select: self._select_all() if select else self._select_none()
+        )
         self.table.setHorizontalHeaderLabels([
             "", "#", "Partition", "Byte offset", "Size", "Identifier", "Image file", ""
         ])
@@ -288,7 +280,6 @@ class PartitionTableWidget(QWidget):
 
         loaded = self.table.rowCount()
         self.count_label.setText(f"{visible} of {loaded} partitions shown")
-        self.btn_sel_all.setEnabled(visible > 0)
         self.results.setCurrentIndex(0 if visible else 1)
         self.empty_title.setText("No matching partitions" if loaded else "No partitions loaded")
         self.empty_detail.setText(
@@ -300,18 +291,25 @@ class PartitionTableWidget(QWidget):
 
     def _update_summary(self):
         selected = self.get_selected_partitions()
-        hidden = sum(
-            self.table.isRowHidden(row)
-            for row in range(self.table.rowCount())
-            if (item := self.table.item(row, 0)) and item.checkState() == Qt.Checked
-        )
+        eligible = selected_visible = hidden = 0
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if not item:
+                continue
+            checked = item.checkState() == Qt.Checked
+            if self.table.isRowHidden(row):
+                hidden += int(checked)
+            elif item.flags() & Qt.ItemIsEnabled:
+                eligible += 1
+                selected_visible += int(checked)
+        self.selection_header.update_selection(len(selected), eligible, selected_visible)
         assigned = sum(part.name.lower() in self.loaded_images for part in selected)
         size = format_size(sum(part.size_bytes for part in selected))
         count = f"{len(selected)} selected"
         if hidden:
             count += f" ({hidden} hidden by search)"
         self.summary_label.setText(f"{count}  ·  {size} total  ·  {assigned} with images")
-        for button in (self.btn_sel_none, self.btn_read, self.btn_write, self.btn_erase):
+        for button in (self.btn_read, self.btn_write, self.btn_erase):
             button.setEnabled(bool(selected))
 
     def _select_all(self):

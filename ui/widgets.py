@@ -2,9 +2,9 @@ from html import escape
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QPlainTextEdit
+    QPlainTextEdit, QCheckBox, QHeaderView, QStyle, QStyleOptionButton, QStyleOptionViewItem
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPixmap, QTextCursor, qGray
 from ui.material3_theme import M3_PALETTE
 from core.paths import get_asset_path
@@ -156,6 +156,57 @@ class ActionCard(QFrame):
         self.btn.setFixedHeight(38)
         self.btn.clicked.connect(self.clicked.emit)
         layout.addWidget(self.btn)
+
+class SelectionHeader(QHeaderView):
+    selection_requested = Signal(bool)
+
+    def __init__(self, table, select_label: str):
+        super().__init__(Qt.Horizontal, table)
+        self.select_label = select_label
+        self.clear_on_click = False
+        self.checkbox = QCheckBox(self.viewport())
+        self.checkbox.setObjectName("TableSelectionCheckbox")
+        self.checkbox.clicked.connect(self._request_selection)
+        self.sectionResized.connect(self._position_checkbox)
+        self.geometriesChanged.connect(self._position_checkbox)
+        table.horizontalScrollBar().valueChanged.connect(self._position_checkbox)
+
+    def update_selection(self, selected: int, eligible: int, selected_eligible: int):
+        self.clear_on_click = selected > 0 and selected_eligible == eligible
+        if self.clear_on_click:
+            state = Qt.Checked
+        elif selected:
+            state = Qt.PartiallyChecked
+        else:
+            state = Qt.Unchecked
+        self.checkbox.setCheckState(state)
+        self.checkbox.setEnabled(bool(selected or eligible))
+        label = "Clear selection" if self.clear_on_click else self.select_label
+        self.checkbox.setAccessibleName(label)
+        self.checkbox.setToolTip(label)
+
+    def _request_selection(self):
+        self.selection_requested.emit(not self.clear_on_click)
+
+    def _position_checkbox(self):
+        self.checkbox.adjustSize()
+        button = QStyleOptionButton()
+        button.initFrom(self.checkbox)
+        button.rect = self.checkbox.rect()
+        indicator = self.checkbox.style().subElementRect(QStyle.SE_CheckBoxIndicator, button, self.checkbox)
+
+        table = self.parentWidget()
+        row = QStyleOptionViewItem()
+        row.initFrom(table)
+        row.widget = table
+        row.features = QStyleOptionViewItem.HasCheckIndicator
+        row.rect = QRect(0, 0, self.sectionSize(0), self.height())
+        row_indicator = table.style().subElementRect(QStyle.SE_ItemViewItemCheckIndicator, row, table)
+
+        x = self.sectionViewportPosition(0) + row_indicator.center().x() - indicator.center().x()
+        y = self.viewport().rect().center().y() - indicator.center().y()
+        self.checkbox.move(x, y)
+
 
 class LogTerminal(QPlainTextEdit):
     def __init__(self, parent=None):

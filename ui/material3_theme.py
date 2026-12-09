@@ -256,6 +256,17 @@ QCheckBox::indicator:checked, QTableView::indicator:checked {{
     border-color: {M3_PALETTE["primary"]};
 }}
 
+QCheckBox#TableSelectionCheckbox {{
+    spacing: 0;
+    padding: 2px;
+    border-radius: 5px;
+}}
+
+QCheckBox#TableSelectionCheckbox::indicator:indeterminate {{
+    background: {M3_PALETTE["outline_light"]};
+    border-color: {M3_PALETTE["text_primary"]};
+}}
+
 QCheckBox::indicator:disabled, QTableView::indicator:disabled {{
     border-color: {M3_PALETTE["outline_light"]};
 }}
