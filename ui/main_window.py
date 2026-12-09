@@ -301,7 +301,7 @@ class MainWindow(QMainWindow):
         self.navigation.setFocus(Qt.ShortcutFocusReason)
 
     def _build_dashboard_tab(self) -> QWidget:
-        scroll = QScrollArea()
+        scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -412,10 +412,6 @@ class MainWindow(QMainWindow):
         card_wipe.clicked.connect(self._quick_format_userdata)
         layout.addWidget(card_wipe)
 
-        button_width = max(card_slot.btn.sizeHint().width(), card_wipe.btn.sizeHint().width(), 150)
-        card_slot.btn.setFixedWidth(button_width)
-        card_wipe.btn.setFixedWidth(button_width)
-
         details = QHBoxLayout()
         details.setSpacing(16)
         self.hw_card = M3Card("Hardware")
@@ -452,6 +448,13 @@ class MainWindow(QMainWindow):
         layout.addLayout(details)
         layout.addStretch()
         scroll.setWidget(widget)
+
+        device_buttons = (reboot_system, reboot_fastboot, card_slot.btn, card_wipe.btn)
+        button_width = max(button.sizeHint().expandedTo(button.minimumSize()).width() for button in device_buttons)
+        button_height = card_slot.btn.minimumHeight()
+        for button in device_buttons:
+            button.setFixedSize(button_width, button_height)
+
         return scroll
 
     def _build_firmware_tab(self) -> QWidget:
