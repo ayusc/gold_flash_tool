@@ -657,7 +657,7 @@ class MainWindow(QMainWindow):
         card_gpt = ActionCard(
             "icon_gpt.png",
             "Export Partition Layout (GPT Table)",
-            "Save the complete 128-partition table layout as a readable JSON file for reference.",
+            "Save the complete GPT partition table layout as a readable JSON file for reference.",
             button_text="Export GPT",
             parent=self
         )
