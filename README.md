@@ -1,45 +1,45 @@
 # Gold Flash Tool
 
-MTK Preloader Flash tool for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (`gold` and `iron`) devices. It connects to a powered-off phone over MediaTek Preloader USB.
+Desktop flashing and servicing utility for the **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (`gold` / `iron`, MediaTek Dimensity 6080 / MT6833). Connects directly over MediaTek Preloader USB without needing fastboot or an authorized Xiaomi account.
 
 > [!CAUTION]
-> Flash and erase operations can make a device unbootable or destroy data. Back up important files before changing partitions, confirm the firmware matches your exact device, and keep the USB cable connected until the operation finishes.
+> Flashing, erasing, or modifying bootloader partitions can brick your device or wipe user data. Back up critical partitions before making changes, double-check that any firmware matches your exact device model, and do not unplug the USB cable while an operation is running.
 
 ## Features
 
-| Section | What you can do |
+| Section | What it does |
 | --- | --- |
-| **Device** | Connect or disconnect a phone, check USB connection status, and view SoC, hardware, and storage details. |
-| **Firmware** | Load a MediaTek scatter `.txt` file from an extracted `fastboot` firmware package, review/read all partition info and flash to any slot. |
-| **Partitions** | Browse and search the device's GPT partition table. Read partitions to local image files, assign `.img` or `.bin` files to flash, or erase selected partitions. |
-| **Quick tools** | Back up available critical partitions, including NVRAM and NVDATA. Export the GPT layout as JSON, perform a factory reset, or access the **bootloader unlock** and lock-state spoofing features. |
-| **Console** | Logs and transfer progress. |
-| **Credits and updates** | View project contributors and check for new releases from the app header. |
+| **Device** | Connect or disconnect a powered-off phone in Preloader mode, monitor USB link status, inspect SoC/hardware/storage details, and reboot straight to **Fastboot** or **System**. |
+| **Firmware** | Load a MediaTek scatter `.txt` file from an extracted Xiaomi fastboot ROM, verify partition sizes and available images, and flash to the active slot, the inactive slot (`Invert slot`), or both A/B slots (`Flash both slots`). |
+| **Partitions** | Browse and search the device's GPT partition table. Dump partitions to `.img`/`.bin` files, write custom images back, or erase individual partitions. |
+| **Quick tools** | One-click backup of critical calibration and persist partitions (NVRAM, NVDATA, protect, proinfo, persist, seccfg, etc.), export the GPT layout to JSON, factory reset (`userdata`, `metadata`, `cache`), **instant bootloader unlock**, and **lock-state spoofing**. |
+| **Console** | Real-time Preloader/DA logs, error details, log export, and transfer progress in the status footer. |
+| **Credits & Updates** | View project contributors and check for new versions from the app header, with minimizable background update downloads. |
 
-## Requirements, Download and Installation
+## Requirements, Downloads, and Installation
 
-- A supported phone (`gold`/`iron`) that can enter MediaTek Preloader mode, a data-capable USB cable, and a Windows, Linux, or macOS computer.
-- For firmware flashing, the **official** FASTBOOT ROM Package distributed by Xiaomi.
-- The USB drivers or permissions described below.
+- A supported device (`gold` / `iron`) capable of entering MediaTek Preloader mode, a reliable data USB cable, and a Windows, Linux, or macOS PC.
+- For full firmware flashes, an **official** Xiaomi fastboot ROM package extracted locally.
+- The OS-specific USB drivers or permissions listed below.
 
-**Download** the build for your system from [GitHub Releases](https://github.com/ayusc/gold_flash_tool/releases/latest).
+Download the latest build for your platform from [GitHub Releases](https://github.com/ayusc/gold_flash_tool/releases/latest):
 
-| Platform | Release asset name |
+| Platform | Release asset |
 | --- | --- |
-| Windows | `GoldFlashTool.exe` |
-| Linux (x86-64) | `GoldFlashTool-x86_64.AppImage` |
-| macOS (Apple silicon) | `GoldFlashTool-macOS-arm64.dmg` |
+| Windows (64-bit) | `GoldFlashTool.exe` |
+| Linux (x86_64) | `GoldFlashTool-x86_64.AppImage` |
+| macOS (Apple Silicon) | `GoldFlashTool-macOS-arm64.dmg` |
 | macOS (Intel) | `GoldFlashTool-macOS-x86_64.dmg` |
 
 ### Windows USB drivers
 
-1. Install **MediaTek USB VCOM / Preloader drivers** so Windows can detect the phone in Preloader mode. [MediaTek USB VCOM driver guide](https://teamandroid.com/download-mediatek-usb-vcom-drivers/)
-2. Install **UsbDk** for the tool's raw USB access. Follow the download link to the project's GitHub releases. [UsbDk installation and downloads](https://usbdk.com/)
-3. Run `GoldFlashTool.exe`. If Console reports that Windows blocked raw USB access, try Run as administrator with UsbDk installed.
+1. Install the **MediaTek USB VCOM / Preloader drivers** so Windows recognizes the phone when plugged in powered off. ([MediaTek USB VCOM driver guide](https://teamandroid.com/download-mediatek-usb-vcom-drivers/))
+2. Install **UsbDk** (from the GitHub Releases page linked on the site) so the tool can claim raw USB access. ([UsbDk downloads](https://usbdk.com/))
+3. Launch `GoldFlashTool.exe`. If the Console reports that raw USB access was blocked, right-click and run it as Administrator with UsbDk installed.
 
 ### Linux USB access
 
-Use `libusb-1.0` and grant your desktop session permission to access the MediaTek USB device. On a desktop that uses systemd-logind, the following udev rule grants access to the active local user for MediaTek USB vendor ID `0e8d`. Reload the rules, then unplug and reconnect the phone. [ArchWiki udev guide](https://wiki.archlinux.org/title/Udev#Allowing_regular_users_to_use_devices)
+Make sure `libusb-1.0` is installed and grant your user session permission to access MediaTek USB devices (`0e8d`). On systemd-based distributions, add the udev rule below and reload udev before plugging the phone in ([ArchWiki udev guide](https://wiki.archlinux.org/title/Udev#Allowing_regular_users_to_use_devices)):
 
 ```bash
 sudo tee /etc/udev/rules.d/70-gold-flash-tool.rules >/dev/null <<'EOF_RULE'
@@ -48,7 +48,7 @@ EOF_RULE
 sudo udevadm control --reload
 ```
 
-Make the AppImage executable and start it:
+Mark the AppImage executable and run it:
 
 ```bash
 chmod +x GoldFlashTool-x86_64.AppImage
@@ -57,15 +57,15 @@ chmod +x GoldFlashTool-x86_64.AppImage
 
 ### macOS installation and USB access
 
-1. Open the DMG for your Mac and drag **GoldFlashTool.app** into **Applications**.
-2. Launch **GoldFlashTool** from **Applications**. If macOS can't verify the developer, see [Apple's guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
-3. Connect the phone using the steps below. On Apple silicon Mac laptops, unlock the Mac and approve the USB accessory if prompted. [Apple's USB accessory guidance](https://support.apple.com/en-us/102282)
+1. Open the DMG matching your Mac architecture (Apple Silicon or Intel) and drag **GoldFlashTool.app** into **Applications**.
+2. Open **GoldFlashTool** from **Applications**. Because the app is not notarized, macOS may ask you to allow it in System Settings — see [Apple's guide on opening unverified apps](https://support.apple.com/en-us/102445).
+3. Plug in the phone when ready. On Apple Silicon MacBooks, unlock the Mac and approve the USB accessory prompt if asked ([Apple's USB accessory guide](https://support.apple.com/en-us/102282)).
 
-The macOS app bundle includes `libusb` and can fall back to a `/dev/cu.usbmodem*` serial port when macOS exposes one. If Console reports that the port is busy, close other apps using the phone's USB or serial connection, then reconnect it.
+The macOS bundle ships with `libusb` built in and falls back to `/dev/cu.usbmodem*` serial ports when macOS creates one. If the Console says the port is busy, close any other flashing or serial tools and reconnect the cable.
 
-### Run from source
+### Running from source
 
-Run these commands from the repository root. The same platform-specific USB setup requirements apply.
+Clone the repository and run the commands below from the project root. The same USB driver and permission steps still apply.
 
 **Windows (PowerShell)**
 
@@ -92,21 +92,21 @@ python3.12 -m venv .venv
 .venv/bin/python app.py
 ```
 
-## Connect a phone
+## Connecting a phone
 
-1. Unplug the USB cable and power the phone off completely.
-2. In **Device**, select **Connect phone**.
-3. Plug the phone in without holding any buttons. Wait for **Connected** to appear in the header.
-4. Open **Partitions** to review the detected GPT or **Firmware** to load and review a scatter package.
+1. Disconnect the USB cable and power the phone off completely.
+2. On the **Device** page, click **Connect phone**.
+3. Plug the USB cable in without pressing any volume or power buttons, and wait until the header badge switches to **Connected**.
+4. Switch to **Partitions** to inspect/dump the GPT layout, or **Firmware** to load a scatter file.
 
-If the phone is detected but the connection fails, check the **Console** for the full error. If it mentions USB access, check the USB setup for your operating system above. If detection is intermittent, try a different data cable or a direct USB port.
+If the port shows up briefly and drops or fails the handshake, check the **Console** tab for the exact error. Most connection issues come down to missing drivers/udev permissions, a charge-only cable, or using a hub instead of a direct USB port.
 
 ## Credits
 
-- [Ayus](https://github.com/ayusc) — Authentication bypass and bootloader unlock exploit.
-- [bkerler](https://github.com/bkerler) — Author of [MTK Client](https://github.com/bkerler/mtkclient), which Gold Flash Tool uses in modified form.
-- [ukriu](https://github.com/ukriu) — User interface development & other misc changes.
+- [Ayus](https://github.com/ayusc) — Authentication bypass, DA integration, and bootloader unlock exploit.
+- [bkerler](https://github.com/bkerler) — Author of [mtkclient](https://github.com/bkerler/mtkclient), which Gold Flash Tool builds on in modified form.
+- [ukriu](https://github.com/ukriu) — UI development and general improvements.
 
 ## License
 
-See the repository's [GNU General Public License v3](LICENSE).
+Licensed under the [GNU General Public License v3](LICENSE).
