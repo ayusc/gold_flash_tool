@@ -57,6 +57,21 @@ QLabel.SectionTitle {{
     font-weight: 700;
 }}
 
+QLabel#ActiveSlotBadge {{
+    color: {M3_PALETTE["on_primary"]};
+    background: {M3_PALETTE["primary"]};
+    border: 1px solid {M3_PALETTE["primary"]};
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 700;
+}}
+
+QLabel#ActiveSlotBadge:disabled {{
+    color: {M3_PALETTE["text_secondary"]};
+    background: {M3_PALETTE["surface_high"]};
+    border-color: {M3_PALETTE["outline"]};
+}}
+
 QFrame#M3CardFrame, QFrame#ActionCardFrame {{
     background: {M3_PALETTE["surface_card"]};
     border: 1px solid {M3_PALETTE["outline"]};
