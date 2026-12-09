@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
-    QDialog, QApplication, QScrollArea
+    QDialog, QApplication, QScrollArea, QStyle
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
 from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut, QPixmap
@@ -20,7 +20,7 @@ from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
-from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, SelectionHeader
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, SelectionHeader, monochrome_pixmap
 from ui.credits import CreditsPage
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
@@ -301,6 +301,11 @@ class MainWindow(QMainWindow):
         self.navigation.setFocus(Qt.ShortcutFocusReason)
 
     def _build_dashboard_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(24, 22, 24, 22)
@@ -350,6 +355,13 @@ class MainWindow(QMainWindow):
         reboot_row = QHBoxLayout()
         reboot_row.setSpacing(16)
 
+        reboot_icon = QLabel()
+        reboot_icon.setFixedSize(36, 36)
+        reboot_icon.setAlignment(Qt.AlignCenter)
+        reload_icon = self.style().standardIcon(QStyle.SP_BrowserReload)
+        reboot_icon.setPixmap(monochrome_pixmap(reload_icon.pixmap(32, 32).toImage()))
+        reboot_row.addWidget(reboot_icon)
+
         reboot_info = QVBoxLayout()
         reboot_info.setSpacing(4)
         reboot_title = QLabel("Reboot phone")
@@ -379,6 +391,30 @@ class MainWindow(QMainWindow):
         reboot_row.addWidget(self.reboot_actions)
         reboot_card.add_layout(reboot_row)
         layout.addWidget(reboot_card)
+
+        card_slot = ActionCard(
+            "icon_slot.png",
+            "Switch boot slot",
+            "Switch the active boot slot between A and B.",
+            button_text="Switch boot slot",
+            parent=self
+        )
+        card_slot.clicked.connect(self._quick_change_slot)
+        layout.addWidget(card_slot)
+
+        card_wipe = ActionCard(
+            "icon_trash.png",
+            "Factory reset",
+            "Erase userdata, metadata, and cache.",
+            button_text="Factory reset",
+            parent=self
+        )
+        card_wipe.clicked.connect(self._quick_format_userdata)
+        layout.addWidget(card_wipe)
+
+        button_width = max(card_slot.btn.sizeHint().width(), card_wipe.btn.sizeHint().width(), 150)
+        card_slot.btn.setFixedWidth(button_width)
+        card_wipe.btn.setFixedWidth(button_width)
 
         details = QHBoxLayout()
         details.setSpacing(16)
@@ -415,7 +451,8 @@ class MainWindow(QMainWindow):
         details.addWidget(self.storage_card, stretch=1)
         layout.addLayout(details)
         layout.addStretch()
-        return widget
+        scroll.setWidget(widget)
+        return scroll
 
     def _build_firmware_tab(self) -> QWidget:
         widget = QWidget()
@@ -626,16 +663,6 @@ class MainWindow(QMainWindow):
         cards_layout.setContentsMargins(0, 0, 4, 0)
         cards_layout.setSpacing(14)
 
-        card_wipe = ActionCard(
-            "icon_trash.png",
-            "Format Userdata, Metadata & Cache (Factory Reset)",
-            "Completely wipes user storage, app data, cache, and encryption metadata to factory default. Fixes bootloops caused by dirty flashes.",
-            button_text="Wipe Data",
-            parent=self
-        )
-        card_wipe.clicked.connect(self._quick_format_userdata)
-        cards_layout.addWidget(card_wipe)
-
         card_unlock = ActionCard(
             "icon_unlock.png",
             "Unlock Bootloader (Instant)",
@@ -655,16 +682,6 @@ class MainWindow(QMainWindow):
         )
         card_lock.clicked.connect(self._quick_lock_bl)
         cards_layout.addWidget(card_lock)
-
-        card_slot = ActionCard(
-            "icon_slot.png",
-            "Change Slot",
-            "Changes the active boot slot from _a to _b and vice versa.",
-            button_text="Change Slot",
-            parent=self
-        )
-        card_slot.clicked.connect(self._quick_change_slot)
-        cards_layout.addWidget(card_slot)
 
         card_efs = ActionCard(
             "icon_backup.png",
@@ -686,7 +703,7 @@ class MainWindow(QMainWindow):
         card_gpt.clicked.connect(self._quick_export_gpt)
         cards_layout.addWidget(card_gpt)
 
-        buttons = [card.btn for card in (card_wipe, card_unlock, card_lock, card_slot, card_efs, card_gpt)]
+        buttons = [card.btn for card in (card_unlock, card_lock, card_efs, card_gpt)]
         button_width = max(button.sizeHint().expandedTo(button.minimumSize()).width() for button in buttons)
         for button in buttons:
             button.setFixedWidth(button_width)

@@ -19,7 +19,10 @@ LOG_COLORS = {
 
 
 def monochrome_icon(name: str) -> QPixmap:
-    source = QImage(get_asset_path(name))
+    return monochrome_pixmap(QImage(get_asset_path(name)))
+
+
+def monochrome_pixmap(source: QImage) -> QPixmap:
     if source.isNull():
         return QPixmap()
 
