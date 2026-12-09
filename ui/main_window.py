@@ -283,7 +283,7 @@ class MainWindow(QMainWindow):
         bottom_layout.addWidget(self.progress_label)
         self.progress_bar.valueChanged.connect(self._update_progress_label)
 
-        version = QLabel(f"v{APP_VERSION}  ·  Ayus")
+        version = QLabel(f"v{APP_VERSION}")
         version.setProperty("class", "Muted")
         bottom_layout.addSpacing(12)
         bottom_layout.addWidget(version)
