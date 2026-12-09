@@ -111,15 +111,6 @@ QLabel#NavigationLabel {{
     letter-spacing: 1px;
 }}
 
-QLabel#ContributorAvatar {{
-    background: {M3_PALETTE["surface_highest"]};
-    border: 1px solid {M3_PALETTE["outline_light"]};
-    border-radius: 8px;
-    color: {M3_PALETTE["text_primary"]};
-    font-size: 19px;
-    font-weight: 700;
-}}
-
 QLabel.PageTitle {{
     font-size: 23px;
     font-weight: 700;
