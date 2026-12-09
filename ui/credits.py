@@ -7,9 +7,9 @@ from ui.widgets import M3Card
 
 
 CONTRIBUTORS = (
-    ("Ayus", "ayusc", "Authentication bypass and bootloader unlock exploit."),
-    ("bkerler", "bkerler", "Created mtkclient, which Gold Flash Tool uses in modified form."),
-    ("ukriu", "ukriu", "User interface development & other misc changes."),
+    ("Ayus", "ayusc", "Authentication bypass, DA integration, and bootloader unlock exploit."),
+    ("bkerler", "bkerler", "Author of mtkclient, on top of which the tool is built."),
+    ("ukriu", "ukriu", "UI development and general improvements."),
 )
 
 
