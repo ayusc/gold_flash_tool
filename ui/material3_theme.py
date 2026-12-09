@@ -419,4 +419,31 @@ QDialog QPushButton:hover, QMessageBox QPushButton:hover {{
     border-color: {M3_PALETTE["primary"]};
 }}
 
+/* Popup Menus */
+QMenu {{
+    background-color: {M3_PALETTE["surface_high"]};
+    color: {M3_PALETTE["text_primary"]};
+    border: 1px solid {M3_PALETTE["outline_light"]};
+    border-radius: 8px;
+    padding: 4px;
+}}
+
+QMenu::item {{
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: {M3_PALETTE["text_primary"]};
+    background-color: transparent;
+}}
+
+QMenu::item:selected {{
+    background-color: {M3_PALETTE["primary_container"]};
+    color: {M3_PALETTE["primary"]};
+}}
+
+QMenu::item:disabled {{
+    color: {M3_PALETTE["text_tertiary"]};
+}}
+
 """

@@ -1,3 +1,4 @@
+import concurrent.futures
 from dataclasses import dataclass
 import os
 import platform
@@ -6,6 +7,8 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.request
 import json
 from typing import Callable, Optional
@@ -219,6 +222,35 @@ def get_update_paths(asset_name: str) -> tuple:
     return staging, target
 
 
+_CONTENT_RANGE_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
+
+
+def _probe_download(download_url: str, timeout: int, ssl_ctx: ssl.SSLContext) -> tuple:
+    req = urllib.request.Request(
+        download_url,
+        headers={
+            "User-Agent": "GoldFlashTool-Updater",
+            "Range": "bytes=0-0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
+        final_url = resp.geturl() or download_url
+        status = getattr(resp, "status", None) or resp.getcode()
+        if status == 206:
+            try:
+                resp.read(1)
+            except Exception:
+                pass
+            cr = str(resp.headers.get("Content-Range") or "")
+            m = _CONTENT_RANGE_RE.search(cr)
+            if m:
+                total = int(m.group(1))
+                return final_url, total, total > 0
+        hdr_len = resp.headers.get("Content-Length")
+        total = int(hdr_len) if hdr_len and hdr_len.isdigit() else 0
+        return final_url, total, False
+
+
 def download_update_file(
     download_url: str,
     staging_path: str,
@@ -227,37 +259,174 @@ def download_update_file(
     cancel_check: Optional[Callable[[], bool]] = None,
     timeout: int = 30,
 ) -> str:
-    req = urllib.request.Request(
-        download_url,
-        headers={"User-Agent": "GoldFlashTool-Updater"},
-    )
     parent = os.path.dirname(os.path.abspath(staging_path))
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    downloaded = 0
+    ssl_ctx = _get_ssl_context()
+    progress_lock = threading.Lock()
+    last_emit = [0.0]
+
+    def emit_progress(cur: int, tot: int, force: bool = False):
+        if not progress_callback:
+            return
+        now = time.monotonic()
+        with progress_lock:
+            if not force and (now - last_emit[0]) < 0.08:
+                return
+            last_emit[0] = now
+        progress_callback(cur, tot)
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_get_ssl_context()) as resp:
+        if cancel_check and cancel_check():
+            raise InterruptedError("Download cancelled by user.")
+
+        resolved_url = download_url
+        probed_total = 0
+        supports_range = False
+        try:
+            resolved_url, probed_total, supports_range = _probe_download(download_url, timeout, ssl_ctx)
+        except Exception:
+            resolved_url = download_url
+            probed_total = 0
+            supports_range = False
+
+        if cancel_check and cancel_check():
+            raise InterruptedError("Download cancelled by user.")
+
+        total = probed_total if probed_total > 0 else int(expected_size or 0)
+
+        if supports_range and total >= 2 * 1024 * 1024:
+            emit_progress(0, total, force=True)
+            with open(staging_path, "wb") as prealloc_f:
+                prealloc_f.truncate(total)
+
+            chunk_size = max(4 * 1024 * 1024, (total + 15) // 16)
+            ranges = []
+            offset = 0
+            while offset < total:
+                end = min(total - 1, offset + chunk_size - 1)
+                ranges.append((offset, end))
+                offset = end + 1
+
+            stop_event = threading.Event()
+            write_lock = threading.Lock()
+            state_lock = threading.Lock()
+            downloaded = [0]
+
+            def is_cancelled() -> bool:
+                if stop_event.is_set():
+                    return True
+                if cancel_check and cancel_check():
+                    stop_event.set()
+                    return True
+                return False
+
+            def download_segment(seg_start: int, seg_end: int, out_f):
+                expected_seg = seg_end - seg_start + 1
+                backoffs = (0.3, 0.8, 0.0)
+                for attempt in range(3):
+                    if is_cancelled():
+                        raise InterruptedError("Download cancelled by user.")
+                    attempt_bytes = 0
+                    write_pos = seg_start
+                    seg_req = urllib.request.Request(
+                        resolved_url,
+                        headers={
+                            "User-Agent": "GoldFlashTool-Updater",
+                            "Range": f"bytes={seg_start}-{seg_end}",
+                        },
+                    )
+                    try:
+                        with urllib.request.urlopen(seg_req, timeout=timeout, context=ssl_ctx) as resp:
+                            status = getattr(resp, "status", None) or resp.getcode()
+                            if status != 206:
+                                raise RuntimeError(f"Expected 206 Partial Content for range, got {status}")
+                            while True:
+                                if is_cancelled():
+                                    raise InterruptedError("Download cancelled by user.")
+                                chunk = resp.read(262144)
+                                if not chunk:
+                                    break
+                                if attempt_bytes + len(chunk) > expected_seg:
+                                    chunk = chunk[: expected_seg - attempt_bytes]
+                                with write_lock:
+                                    out_f.seek(write_pos)
+                                    out_f.write(chunk)
+                                write_pos += len(chunk)
+                                attempt_bytes += len(chunk)
+                                with state_lock:
+                                    downloaded[0] += len(chunk)
+                                    cur_total = downloaded[0]
+                                emit_progress(cur_total, total)
+                                if attempt_bytes >= expected_seg:
+                                    break
+                        if attempt_bytes != expected_seg:
+                            raise RuntimeError(
+                                f"Incomplete range {seg_start}-{seg_end} ({attempt_bytes} / {expected_seg} bytes)."
+                            )
+                        return
+                    except InterruptedError:
+                        stop_event.set()
+                        raise
+                    except Exception:
+                        if attempt_bytes:
+                            with state_lock:
+                                downloaded[0] = max(0, downloaded[0] - attempt_bytes)
+                        if attempt >= 2 or is_cancelled():
+                            raise
+                        delay = backoffs[attempt]
+                        end_wait = time.monotonic() + delay
+                        while time.monotonic() < end_wait:
+                            if is_cancelled():
+                                raise InterruptedError("Download cancelled by user.")
+                            time.sleep(0.05)
+
+            max_workers = min(8, len(ranges))
+            with open(staging_path, "r+b", buffering=1024 * 1024) as out_f:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(download_segment, s, e, out_f) for s, e in ranges]
+                    try:
+                        for fut in concurrent.futures.as_completed(futures):
+                            fut.result()
+                    except Exception:
+                        stop_event.set()
+                        for pending in futures:
+                            pending.cancel()
+                        raise
+
+            actual_size = os.path.getsize(staging_path)
+            if actual_size != total:
+                raise RuntimeError(f"Incomplete download ({actual_size} / {total} bytes).")
+            emit_progress(total, total, force=True)
+            return staging_path
+
+        # Single-stream fallback
+        req = urllib.request.Request(
+            resolved_url,
+            headers={"User-Agent": "GoldFlashTool-Updater"},
+        )
+        single_downloaded = 0
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
             hdr_len = resp.headers.get("Content-Length")
-            total = int(hdr_len) if hdr_len and hdr_len.isdigit() else int(expected_size or 0)
-            if progress_callback:
-                progress_callback(0, total)
-            with open(staging_path, "wb") as out_f:
+            stream_total = int(hdr_len) if hdr_len and hdr_len.isdigit() else total
+            emit_progress(0, stream_total, force=True)
+            with open(staging_path, "wb", buffering=1024 * 1024) as out_f:
                 while True:
                     if cancel_check and cancel_check():
                         raise InterruptedError("Download cancelled by user.")
-                    chunk = resp.read(65536)
+                    chunk = resp.read(262144)
                     if not chunk:
                         break
                     out_f.write(chunk)
-                    downloaded += len(chunk)
-                    if progress_callback:
-                        progress_callback(downloaded, total)
+                    single_downloaded += len(chunk)
+                    emit_progress(single_downloaded, stream_total)
 
-        if downloaded <= 0:
+        if single_downloaded <= 0:
             raise RuntimeError("Downloaded file is empty.")
-        if total > 0 and downloaded != total:
-            raise RuntimeError(f"Incomplete download ({downloaded} / {total} bytes).")
+        if stream_total > 0 and single_downloaded != stream_total:
+            raise RuntimeError(f"Incomplete download ({single_downloaded} / {stream_total} bytes).")
+        emit_progress(single_downloaded, stream_total, force=True)
         return staging_path
     except Exception:
         try:

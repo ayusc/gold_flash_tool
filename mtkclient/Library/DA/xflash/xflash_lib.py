@@ -804,15 +804,21 @@ class DAXFlash(metaclass=LogBase):
                 enablewdt = 1 if bootmode != self.ShutDownModes.NORMAL else 0
                 dont_resetrtc = 0
                 leaveusb = 0
-                if self.xsend(pack("<IIIIIIII", hasflags, enablewdt, async_mode, bootmode, dl_bit,
-                                   dont_resetrtc, leaveusb, 0)):
+                if self.xsend(pack("<IIIIIII", hasflags, enablewdt, async_mode, bootmode, dl_bit,
+                                   dont_resetrtc, leaveusb)):
                     status = self.status()
                     if status == 0:
-                        self.mtk.port.close(reset=True)
+                        try:
+                            self.mtk.port.close(reset=True)
+                        except Exception:
+                            pass
                         return True
             else:
                 self.error(f"Error on sending shutdown: {self.eh.status(status)}")
-        self.mtk.port.close(reset=True)
+        try:
+            self.mtk.port.close(reset=True)
+        except Exception:
+            pass
         return False
 
     def writeflash(self, addr, length, filename: str = "", offset=0, parttype=None, wdata=None, display=True, partname: str = ""):

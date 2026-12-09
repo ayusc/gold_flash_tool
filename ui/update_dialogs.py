@@ -1,3 +1,5 @@
+import time
+
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QProgressBar, QApplication
 )
@@ -100,6 +102,10 @@ class UpdateAvailableDialog(QDialog):
 
 
 class UpdateDownloadDialog(QDialog):
+    progress_percent_signal = Signal(int)
+    minimized_signal = Signal()
+    download_finished = Signal(bool, bool, str)
+
     def __init__(self, info: UpdateInfo, staging_path: str, parent=None):
         super().__init__(parent)
         self.info = info
@@ -107,10 +113,17 @@ class UpdateDownloadDialog(QDialog):
         self.completed = False
         self.was_cancelled = False
         self.error_message = ""
+        self._finished_emitted = False
+        self._last_speed_time = time.monotonic()
+        self._last_speed_bytes = 0
+        self._speed_bps = 0.0
 
         self.setWindowTitle("Downloading Update")
-        self.setModal(True)
-        self.setMinimumWidth(440)
+        self.setModal(False)
+        self.setWindowFlags(
+            self.windowFlags() | Qt.Window | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint
+        )
+        self.setMinimumWidth(460)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
@@ -134,7 +147,14 @@ class UpdateDownloadDialog(QDialog):
         layout.addWidget(self.detail_label)
 
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
         btn_row.addStretch()
+
+        self.btn_minimize = QPushButton("Minimize")
+        self.btn_minimize.setToolTip("Continue downloading in the background")
+        self.btn_minimize.clicked.connect(self.minimize_to_background)
+        btn_row.addWidget(self.btn_minimize)
+
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.clicked.connect(self._cancel_download)
         btn_row.addWidget(self.btn_cancel)
@@ -145,21 +165,57 @@ class UpdateDownloadDialog(QDialog):
         self.thread.finished_signal.connect(self._on_finished)
         self.thread.start()
 
+    @staticmethod
+    def _format_speed(bps: float) -> str:
+        if bps <= 0:
+            return ""
+        mb_s = bps / (1024 * 1024)
+        if mb_s >= 1.0:
+            return f" • {mb_s:.1f} MB/s"
+        return f" • {bps / 1024:.0f} KB/s"
+
     def _on_progress(self, cur: int, tot: int):
+        now = time.monotonic()
+        dt = now - self._last_speed_time
+        if dt >= 0.25 and cur >= self._last_speed_bytes:
+            inst_bps = (cur - self._last_speed_bytes) / dt
+            self._speed_bps = inst_bps if self._speed_bps <= 0 else (0.35 * inst_bps + 0.65 * self._speed_bps)
+            self._last_speed_time = now
+            self._last_speed_bytes = cur
+
+        speed_str = self._format_speed(self._speed_bps)
         if tot and tot > 0:
             pct = min(100, max(0, int((cur * 100) / tot)))
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(pct)
             self.detail_label.setText(
-                f"{cur / (1024 * 1024):.1f} MB / {tot / (1024 * 1024):.1f} MB ({pct}%)"
+                f"{cur / (1024 * 1024):.1f} MB / {tot / (1024 * 1024):.1f} MB ({pct}%){speed_str}"
             )
+            self.progress_percent_signal.emit(pct)
         else:
             self.progress_bar.setRange(0, 0)
-            self.detail_label.setText(f"{cur / (1024 * 1024):.1f} MB downloaded...")
+            self.detail_label.setText(f"{cur / (1024 * 1024):.1f} MB downloaded...{speed_str}")
+            self.progress_percent_signal.emit(-1)
+
+    def minimize_to_background(self):
+        self.hide()
+        self.minimized_signal.emit()
+
+    def restore_from_background(self):
+        self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def cancel_and_wait(self):
+        if self.thread.isRunning():
+            self._cancel_download()
+            self.thread.wait(3000)
 
     def _cancel_download(self):
         self.was_cancelled = True
         self.btn_cancel.setEnabled(False)
+        self.btn_minimize.setEnabled(False)
         self.detail_label.setText("Cancelling download...")
         self.thread.request_cancel()
 
@@ -170,9 +226,16 @@ class UpdateDownloadDialog(QDialog):
             self.progress_bar.setValue(100)
             self.detail_label.setText("Download complete! Launching update...")
             QApplication.processEvents()
-            self.accept()
         else:
             self.error_message = err
+
+        if not self._finished_emitted:
+            self._finished_emitted = True
+            self.download_finished.emit(self.completed, self.was_cancelled, self.error_message)
+
+        if ok:
+            self.accept()
+        else:
             self.reject()
 
     def closeEvent(self, event):

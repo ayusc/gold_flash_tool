@@ -13,7 +13,7 @@ else
     APPIMAGE_TOOL="appimagetool"
 fi
 
-echo "=== Packaging GOLD FLASH TOOL into Linux AppImage ==="
+echo "=== Packaging Gold Flash Tool into Linux AppImage ==="
 
 if [ ! -d "${DIST_DIR}/gold_flash_tool" ]; then
     echo "Error: ${DIST_DIR}/gold_flash_tool does not exist. Run PyInstaller first!"
