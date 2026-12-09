@@ -19,13 +19,9 @@ on:
         description: Create a new release
         type: boolean
         default: false
-      include_macos_arm64:
-        description: Also build native Apple Silicon (arm64) DMG (may queue on GitHub)
-        type: boolean
-        default: false
 
 concurrency:
-  group: build-and-release-${{ github.ref }}
+  group: build-and-release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -172,8 +168,16 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS DMG (x86_64)
-    runs-on: macos-15-intel
+    name: Build macOS DMG (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: x86_64
+          - os: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -217,7 +221,7 @@ jobs:
         run: pyinstaller packaging/gold_flash_tool_macos.spec --distpath dist --workpath build -y
 
       - name: Package macOS DMG
-        run: bash packaging/build_macos_dmg.sh x86_64
+        run: bash packaging/build_macos_dmg.sh ${{ matrix.arch }}
 
       - name: Smoke-test macOS app bundle and DMG
         run: |
@@ -225,14 +229,14 @@ jobs:
           find dist/GoldFlashTool.app -name "libusb*.dylib" | grep -q .
           ./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool --check-deps
           QT_QPA_PLATFORM=offscreen python -c "import subprocess, sys, time; p = subprocess.Popen(['./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool']); time.sleep(4); rc = p.poll(); p.terminate() if rc is None else None; sys.exit(0 if rc in (None, 0) else rc)"
-          test -f dist/GoldFlashTool-macOS-x86_64.dmg
-          ls -lh dist/GoldFlashTool-macOS-x86_64.dmg
+          test -f dist/GoldFlashTool-macOS-${{ matrix.arch }}.dmg
+          ls -lh dist/GoldFlashTool-macOS-${{ matrix.arch }}.dmg
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v7
         with:
-          name: GoldFlashTool-macOS-x86_64
-          path: dist/GoldFlashTool-macOS-x86_64.dmg
+          name: GoldFlashTool-macOS-${{ matrix.arch }}
+          path: dist/GoldFlashTool-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   release:
@@ -263,71 +267,3 @@ jobs:
           files: release-assets/*
           make_latest: true
           generate_release_notes: true
-
-  build-macos-arm64:
-    name: Build macOS DMG (arm64)
-    needs: [release]
-    if: github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.include_macos_arm64
-    runs-on: macos-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install system dependencies
-        run: brew install libusb
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
-
-      - name: Stamp release version
-        env:
-          BUILD_RUN_NUMBER: ${{ github.run_number }}
-        run: python -c "import os, pathlib; v = '1.0.' + os.environ['BUILD_RUN_NUMBER']; q = chr(34); pathlib.Path('core/version.py').write_text(f'APP_VERSION = {q}{v}{q}' + chr(10) + f'GITHUB_REPO = {q}ayusc/gold_flash_tool{q}' + chr(10), encoding='utf-8')"
-
-      - name: Generate macOS app icon
-        run: |
-          mkdir -p build/icon.iconset
-          for sz in 16 32 128 256; do
-            sips -z $sz $sz assets/icon.png --out build/icon.iconset/icon_${sz}x${sz}.png >/dev/null
-            sz2=$((sz * 2))
-            sips -z $sz2 $sz2 assets/icon.png --out build/icon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
-          done
-          sips -z 512 512 assets/icon.png --out build/icon.iconset/icon_512x512.png >/dev/null
-          iconutil -c icns build/icon.iconset -o build/icon.icns
-
-      - name: Verify Python compilation and dependencies
-        run: |
-          python -m compileall -q app.py core ui mtkclient
-          python app.py --check-deps
-
-      - name: Build macOS app bundle with PyInstaller
-        run: pyinstaller packaging/gold_flash_tool_macos.spec --distpath dist --workpath build -y
-
-      - name: Package macOS DMG
-        run: bash packaging/build_macos_dmg.sh arm64
-
-      - name: Smoke-test macOS app bundle and DMG
-        run: |
-          test -d dist/GoldFlashTool.app
-          find dist/GoldFlashTool.app -name "libusb*.dylib" | grep -q .
-          ./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool --check-deps
-          QT_QPA_PLATFORM=offscreen python -c "import subprocess, sys, time; p = subprocess.Popen(['./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool']); time.sleep(4); rc = p.poll(); p.terminate() if rc is None else None; sys.exit(0 if rc in (None, 0) else rc)"
-          test -f dist/GoldFlashTool-macOS-arm64.dmg
-          ls -lh dist/GoldFlashTool-macOS-arm64.dmg
-
-      - name: Attach arm64 DMG to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "v1.0.${{ github.run_number }}" "dist/GoldFlashTool-macOS-arm64.dmg" --repo "${{ github.repository }}" --clobber
