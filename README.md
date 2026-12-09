@@ -106,6 +106,7 @@ If the port shows up briefly and drops or fails the handshake, check the **Conso
 - [Ayus](https://github.com/ayusc) — Authentication bypass, DA integration, and bootloader unlock exploit.
 - [bkerler](https://github.com/bkerler) — Author of [mtkclient](https://github.com/bkerler/mtkclient), on top of which the tool is built.
 - [ukriu](https://github.com/ukriu) — UI development and general improvements.
+- [R0rt1z2](https://github.com/R0rt1z2) — For [kaeru](https://github.com/R0rt1z2) and [liblk](https://github.com/R0rt1z2/liblk).
 
 ## License
 
