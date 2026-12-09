@@ -1767,9 +1767,14 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.status_label.setText("A device operation is still running. Wait for it to finish before closing.")
+            event.ignore()
+            return
         if self.update_download_dialog is not None:
             try:
                 self.update_download_dialog.cancel_and_wait()
             except Exception:
                 pass
+        self.engine.disconnect()
         super().closeEvent(event)

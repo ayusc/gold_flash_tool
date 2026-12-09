@@ -87,7 +87,6 @@ class GoldEngine:
         try:
             if self.mtk and hasattr(self.mtk, "port") and self.mtk.port:
                 if hasattr(self.mtk.port, "cdc") and self.mtk.port.cdc:
-                    self.mtk.port.cdc.connected = False
                     try:
                         self.mtk.port.cdc.close()
                     except Exception:
@@ -895,33 +894,28 @@ class GoldEngine:
         if self.progress_callback:
             self.progress_callback(25, 100, f"Preparing reboot to {label}...")
 
-        shutdown_invoked = False
         try:
             if mode == "recovery":
                 if not self._write_misc_bcb_command(b"boot-recovery"):
                     return False
                 if self.progress_callback:
                     self.progress_callback(70, 100, "Sending DA reboot command (Recovery)...")
-                shutdown_invoked = True
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
             elif mode == "fastbootd":
                 if not self._write_misc_bcb_command(b"boot-fastboot"):
                     return False
                 if self.progress_callback:
                     self.progress_callback(70, 100, "Sending DA reboot command (Fastbootd)...")
-                shutdown_invoked = True
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
             elif mode == "system":
                 self._write_misc_bcb_command(b"", only_if_present=True)
                 if self.progress_callback:
                     self.progress_callback(70, 100, "Sending DA reboot command (System)...")
-                shutdown_invoked = True
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.HOME_SCREEN)
             else:
                 self._write_misc_bcb_command(b"", only_if_present=True)
                 if self.progress_callback:
                     self.progress_callback(45, 100, "Sending DA fastboot reboot command...")
-                shutdown_invoked = True
                 ok = self.da_handler.reboot(self.mtk, bootmode=DAloader.ShutDownModes.FASTBOOT)
                 if ok and not self._cancel_requested:
                     if self.progress_callback:
@@ -955,14 +949,7 @@ class GoldEngine:
             self.log("error", f"Exception during reboot ({label}): {e}")
             return False
         finally:
-            if shutdown_invoked:
-                self.is_connected = False
-                self.device_info.connected = False
-                try:
-                    if self.mtk and hasattr(self.mtk, "port") and self.mtk.port:
-                        self.mtk.port.close(reset=False)
-                except Exception:
-                    pass
+            self.disconnect(mark_cancelled=False)
 
     def disconnect(self, mark_cancelled: bool = True):
         if mark_cancelled:
@@ -970,7 +957,6 @@ class GoldEngine:
         try:
             if self.mtk and hasattr(self.mtk, "port") and self.mtk.port:
                 if hasattr(self.mtk.port, "cdc") and self.mtk.port.cdc:
-                    self.mtk.port.cdc.connected = False
                     try:
                         self.mtk.port.cdc.close()
                     except Exception:
