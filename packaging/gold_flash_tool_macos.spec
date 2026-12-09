@@ -101,6 +101,18 @@ a = Analysis(
     noarchive=False,
 )
 
+if _env_libusb:
+    _env_libusb_real = os.path.realpath(_env_libusb)
+    a.binaries[:] = [
+        entry for entry in a.binaries
+        if not (
+            'libusb' in os.path.basename(entry[0]).lower()
+            and os.path.realpath(entry[1]) != _env_libusb_real
+        )
+    ]
+    if not any('libusb' in os.path.basename(entry[0]).lower() for entry in a.binaries):
+        raise RuntimeError(f"Expected bundled libusb missing after filtering: {_env_libusb_real}")
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

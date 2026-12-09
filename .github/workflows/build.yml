@@ -289,13 +289,13 @@ jobs:
                   checked += 1
                   if target not in archs:
                       bad.append((path, archs))
-          print(f"Verified {checked} Mach-O binaries contain {target}")
           if checked < 10:
               raise SystemExit(f"Too few Mach-O binaries checked: {checked}")
           if bad:
               for p, a in bad[:20]:
                   print(f"ARCH MISMATCH: {p} -> {a}", file=sys.stderr)
               raise SystemExit(f"{len(bad)} binaries missing {target} slice")
+          print(f"Verified {checked} Mach-O binaries contain {target}")
           PY
           codesign --verify --verbose=2 dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool
           if [ "${{ matrix.arch }}" = "x86_64" ]; then
