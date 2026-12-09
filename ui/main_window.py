@@ -20,7 +20,7 @@ from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
-from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, SelectionHeader
 from ui.credits import CreditsPage
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
@@ -459,28 +459,20 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(card_scatter)
 
-        sc_ctrl_bar = QHBoxLayout()
-        sc_ctrl_bar.setSpacing(10)
-
         self.edit_sc_search = QLineEdit()
         self.edit_sc_search.setPlaceholderText("Search partitions or image names…")
         self.edit_sc_search.setAccessibleName("Search firmware partitions and image names")
         self.edit_sc_search.setClearButtonEnabled(True)
         self.edit_sc_search.textChanged.connect(self._filter_scatter_table)
-        sc_ctrl_bar.addWidget(self.edit_sc_search, stretch=2)
-
-        self.btn_sc_all = QPushButton("Select available")
-        self.btn_sc_all.clicked.connect(self._scatter_select_all)
-        sc_ctrl_bar.addWidget(self.btn_sc_all)
-
-        self.btn_sc_none = QPushButton("Clear selection")
-        self.btn_sc_none.clicked.connect(self._scatter_select_none)
-        sc_ctrl_bar.addWidget(self.btn_sc_none)
-
-        layout.addLayout(sc_ctrl_bar)
+        layout.addWidget(self.edit_sc_search)
 
         self.scatter_table = QTableWidget()
         self.scatter_table.setColumnCount(5)
+        self.firmware_selection_header = SelectionHeader(self.scatter_table, "Select all available images")
+        self.scatter_table.setHorizontalHeader(self.firmware_selection_header)
+        self.firmware_selection_header.selection_requested.connect(
+            lambda select: self._scatter_select_all() if select else self._scatter_select_none()
+        )
         self.scatter_table.setHorizontalHeaderLabels(["", "Partition", "Image file", "Image size", "Status"])
         self.scatter_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.scatter_table.setTabKeyNavigation(False)
@@ -953,16 +945,17 @@ class MainWindow(QMainWindow):
 
     def _update_firmware_summary(self):
         selected = hidden = missing = total_bytes = 0
-        has_images = False
+        eligible = selected_eligible = 0
         for row in range(self.scatter_table.rowCount()):
             check = self.scatter_table.item(row, 0)
             size = self.scatter_table.item(row, 3)
             image_bytes = size.data(Qt.UserRole) if size else None
-            has_images |= image_bytes is not None
+            eligible += int(image_bytes is not None)
             if check and check.checkState() == Qt.Checked:
                 selected += 1
                 hidden += int(self.scatter_table.isRowHidden(row))
                 missing += int(image_bytes is None)
+                selected_eligible += int(image_bytes is not None)
                 total_bytes += image_bytes or 0
 
         count = f"{selected} selected"
@@ -973,15 +966,14 @@ class MainWindow(QMainWindow):
             detail = f"{missing} selected partition(s) have no listed image."
         elif not self.scatter_info:
             detail = "Load a firmware package to review its images."
-        elif not has_images:
+        elif not eligible:
             detail = "No images found. Check that the firmware is fully extracted."
         elif not self.engine.is_connected:
             detail = "Connect a phone to flash the selected images."
         else:
             detail = "Review the selection and slot options before flashing."
         self.lbl_fw_status.setText(detail)
-        self.btn_sc_all.setEnabled(has_images)
-        self.btn_sc_none.setEnabled(bool(selected))
+        self.firmware_selection_header.update_selection(selected, eligible, selected_eligible)
 
     def _scatter_select_all(self):
         with QSignalBlocker(self.scatter_table):
