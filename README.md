@@ -9,10 +9,10 @@ Desktop flashing utility for **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and *
 
 | Section | What it does |
 | --- | --- |
-| **Device** | Connect or disconnect a powered-off phone in Preloader mode, monitor USB link status, inspect SoC/hardware/storage details, and reboot straight to **Fastboot** or **System**. |
+| **Device** | Connect or disconnect a powered-off phone in Preloader mode, monitor USB link status, inspect SoC/hardware/storage details, and reboot straight to **Fastboot** or **System**. Switch the active boot slot or perform a factory reset that erases userdata, metadata, and cache. |
 | **Firmware** | Load a MediaTek scatter `.txt` file from an extracted Xiaomi fastboot ROM, verify partition sizes and available images, and flash to the active slot, the inactive slot (`Invert slot`), or both A/B slots (`Flash both slots`). |
 | **Partitions** | Browse and search the device's GPT partition table. Dump partitions to `.img`/`.bin` files, write custom images back, or erase individual partitions. |
-| **Quick tools** | One-click backup of critical calibration and persist partitions (NVRAM, NVDATA, protect, proinfo, persist, seccfg, etc.), export the GPT layout to JSON, factory reset (`userdata`, `metadata`, `cache`), **instant bootloader unlock**, and **lock-state spoofing**. |
+| **Quick tools** | One-click backup of critical calibration and persist partitions (NVRAM, NVDATA, protect, proinfo, persist, seccfg, etc.), export the GPT layout to JSON, **instant bootloader unlock**, and **lock-state spoofing**. |
 | **Console** | Real-time Preloader/DA logs, error details, log export, and transfer progress in the status footer. |
 | **Credits & Updates** | View project contributors and check for new versions from the app header, with minimizable background update downloads. |
 
