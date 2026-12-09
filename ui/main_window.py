@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
-    QDialog, QApplication, QMenu, QScrollArea
+    QDialog, QApplication, QScrollArea
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
 from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut, QPixmap
@@ -340,14 +340,45 @@ class MainWindow(QMainWindow):
         self.btn_abort.clicked.connect(self._abort_operation)
         actions.addWidget(self.btn_abort)
 
-        self.btn_reboot = QPushButton("Reboot phone")
-        self.btn_reboot.setEnabled(False)
-        self.btn_reboot.clicked.connect(self._show_reboot_menu)
-        actions.addWidget(self.btn_reboot)
         content.addLayout(actions)
 
         connection.add_layout(content)
         layout.addWidget(connection)
+
+        reboot_card = M3Card()
+        reboot_card.layout.setContentsMargins(20, 12, 20, 12)
+        reboot_row = QHBoxLayout()
+        reboot_row.setSpacing(16)
+
+        reboot_info = QVBoxLayout()
+        reboot_info.setSpacing(4)
+        reboot_title = QLabel("Reboot phone")
+        reboot_title.setProperty("class", "SectionTitle")
+        reboot_info.addWidget(reboot_title)
+
+        self.reboot_hint = QLabel("Connect a phone to choose where it boots.")
+        self.reboot_hint.setProperty("class", "Muted")
+        self.reboot_hint.setWordWrap(True)
+        reboot_info.addWidget(self.reboot_hint)
+        reboot_row.addLayout(reboot_info, stretch=1)
+
+        self.reboot_actions = QWidget()
+        reboot_buttons = QHBoxLayout(self.reboot_actions)
+        reboot_buttons.setContentsMargins(0, 0, 0, 0)
+        reboot_buttons.setSpacing(8)
+
+        reboot_system = QPushButton("Reboot to System")
+        reboot_system.clicked.connect(lambda: self._start_reboot("system", "System"))
+        reboot_buttons.addWidget(reboot_system)
+
+        reboot_fastboot = QPushButton("Reboot to Fastboot")
+        reboot_fastboot.clicked.connect(lambda: self._start_reboot("fastboot", "Fastboot"))
+        reboot_buttons.addWidget(reboot_fastboot)
+
+        self.reboot_actions.setEnabled(False)
+        reboot_row.addWidget(self.reboot_actions)
+        reboot_card.add_layout(reboot_row)
+        layout.addWidget(reboot_card)
 
         details = QHBoxLayout()
         details.setSpacing(16)
@@ -710,11 +741,15 @@ class MainWindow(QMainWindow):
     ):
         if worker_busy is None:
             worker_busy = self.worker is not None and self.worker.isRunning()
+        self.reboot_hint.setText(
+            "Rebooting ends the current USB session." if is_connected
+            else "Connect a phone to choose where it boots."
+        )
         if is_connected:
             self.btn_connect.setEnabled(False)
             self.btn_connect.setText("Phone connected")
             self.btn_abort.setEnabled(True)
-            self.btn_reboot.setEnabled(not worker_busy)
+            self.reboot_actions.setEnabled(not worker_busy)
             self.app_sub.setText(f"Redmi Note 13 5G / 13R Pro / POCO X6 Neo ({chip_name})")
             self.status_badge.set_connected("CONNECTED")
             active_slot = getattr(self.engine.device_info, "active_slot", "a")
@@ -725,7 +760,7 @@ class MainWindow(QMainWindow):
             self.btn_connect.setEnabled(True)
             self.btn_connect.setText("Connect phone")
             self.btn_abort.setEnabled(False)
-            self.btn_reboot.setEnabled(False)
+            self.reboot_actions.setEnabled(False)
             self.app_sub.setText("Redmi Note 13 5G / 13R Pro / POCO X6 Neo")
             self.status_badge.set_idle("IDLE")
             self.lbl_active_slot.setText("Active slot: —")
@@ -747,24 +782,6 @@ class MainWindow(QMainWindow):
         self.row_st_cap.set_value("-")
         self.row_st_boot.set_value("-")
 
-    def _build_reboot_menu(self) -> QMenu:
-        menu = QMenu(self)
-        menu.setMinimumWidth(max(180, self.btn_reboot.width()))
-        options = (
-            ("Fastboot", "fastboot"),
-            ("System", "system"),
-        )
-        for label, mode in options:
-            action = menu.addAction(label)
-            action.triggered.connect(lambda checked=False, m=mode, l=label: self._start_reboot(m, l))
-        return menu
-
-    def _show_reboot_menu(self):
-        if not self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
-            return
-        menu = self._build_reboot_menu()
-        menu.exec(self.btn_reboot.mapToGlobal(self.btn_reboot.rect().bottomLeft()))
-
     def _start_reboot(self, mode: str, label: str):
         if not self.engine.is_connected:
             QMessageBox.warning(self, "Not Connected", "Please connect phone first before rebooting.")
@@ -775,7 +792,7 @@ class MainWindow(QMainWindow):
 
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
         self.btn_flash_firmware.setEnabled(False)
         self.status_badge.set_busy("REBOOTING...")
         self.status_label.setText(f"Rebooting phone to {label}...")
@@ -790,7 +807,7 @@ class MainWindow(QMainWindow):
     def _start_connection(self):
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
         self.status_badge.set_busy("CONNECTING...")
         self.status_label.setText("Waiting for Preloader USB VCOM... Plug USB now")
         self.progress_bar.setValue(0)
@@ -1181,7 +1198,7 @@ class MainWindow(QMainWindow):
 
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
         self.btn_flash_firmware.setEnabled(False)
         self.status_label.setText(f"Flashing firmware ({len(flash_list)} partitions)...")
         self.progress_bar.setValue(0)
@@ -1209,7 +1226,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("read_partitions", self.engine, partitions=partitions, out_dir=out_dir)
         self.worker.log_signal.connect(self._on_log)
@@ -1292,7 +1309,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("write_partition", self.engine, tasks=tasks)
         self.worker.log_signal.connect(self._on_log)
@@ -1361,7 +1378,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("erase_partition", self.engine, part_names=part_names)
         self.worker.log_signal.connect(self._on_log)
@@ -1399,7 +1416,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("format_userdata", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1429,7 +1446,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("unlock_bl", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1460,7 +1477,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
 
         self.worker = WorkerThread("lock_bl", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1498,7 +1515,7 @@ class MainWindow(QMainWindow):
 
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
-        self.btn_reboot.setEnabled(False)
+        self.reboot_actions.setEnabled(False)
         self.btn_flash_firmware.setEnabled(False)
         self.status_badge.set_busy("SWITCHING SLOT...")
         self.status_label.setText(f"Changing active boot slot (_{current_slot} -> _{target_slot})...")
