@@ -172,29 +172,59 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15-intel
-            arch: x86_64
-          - os: macos-latest
-            arch: arm64
-    runs-on: ${{ matrix.os }}
+        arch: [x86_64, arm64]
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: "pip"
+      - name: Set up universal2 Python 3.12
+        run: |
+          curl -fsSL -o /tmp/python-3.12.10-macos11.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg /tmp/python-3.12.10-macos11.pkg -target /
+          rm -f /tmp/python-3.12.10-macos11.pkg
+          PY312=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+          lipo -archs /Library/Frameworks/Python.framework/Versions/3.12/Python | grep -q "arm64"
+          lipo -archs /Library/Frameworks/Python.framework/Versions/3.12/Python | grep -q "x86_64"
+          "$PY312" -m venv .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install system dependencies
         run: brew install libusb
+
+      - name: Cross-compile libusb for arm64
+        if: matrix.arch == 'arm64'
+        run: |
+          curl -fsSL -o /tmp/libusb-1.0.30.tar.bz2 https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+          tar -xjf /tmp/libusb-1.0.30.tar.bz2 -C /tmp
+          cd /tmp/libusb-1.0.30
+          ./configure \
+            --host=aarch64-apple-darwin \
+            --prefix=/tmp/libusb-arm64 \
+            --disable-static \
+            --enable-shared \
+            CC="clang -arch arm64" \
+            CFLAGS="-arch arm64 -mmacosx-version-min=11.0 -O2" \
+            LDFLAGS="-arch arm64 -mmacosx-version-min=11.0"
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          lipo -archs /tmp/libusb-arm64/lib/libusb-1.0.0.dylib | grep -qx "arm64"
+          otool -L /tmp/libusb-arm64/lib/libusb-1.0.0.dylib
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            rm -rf /tmp/uni-wheels
+            pip download --only-binary=:all: --no-deps \
+              --platform macosx_10_9_universal2 \
+              --python-version 3.12 \
+              --implementation cp \
+              --abi abi3 \
+              -d /tmp/uni-wheels "pycryptodome>=3.18.0"
+            pip install --force-reinstall --no-deps /tmp/uni-wheels/pycryptodome-*.whl
+          fi
 
       - name: Stamp release version
         env:
@@ -218,17 +248,60 @@ jobs:
           python app.py --check-deps
 
       - name: Build macOS app bundle with PyInstaller
+        env:
+          GOLD_TARGET_ARCH: ${{ matrix.arch }}
+          GOLD_LIBUSB_PATH: ${{ matrix.arch == 'arm64' && '/tmp/libusb-arm64/lib/libusb-1.0.0.dylib' || '' }}
         run: pyinstaller packaging/gold_flash_tool_macos.spec --distpath dist --workpath build -y
 
       - name: Package macOS DMG
         run: bash packaging/build_macos_dmg.sh ${{ matrix.arch }}
 
       - name: Smoke-test macOS app bundle and DMG
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           test -d dist/GoldFlashTool.app
           find dist/GoldFlashTool.app -name "libusb*.dylib" | grep -q .
-          ./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool --check-deps
-          QT_QPA_PLATFORM=offscreen python -c "import subprocess, sys, time; p = subprocess.Popen(['./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool']); time.sleep(4); rc = p.poll(); p.terminate() if rc is None else None; sys.exit(0 if rc in (None, 0) else rc)"
+          python - <<'PY'
+          import os, subprocess, sys
+          target = os.environ["TARGET_ARCH"]
+          app_dir = "dist/GoldFlashTool.app"
+          checked = 0
+          bad = []
+          for root, _, files in os.walk(app_dir):
+              for name in files:
+                  path = os.path.join(root, name)
+                  if os.path.islink(path):
+                      continue
+                  with open(path, "rb") as f:
+                      hdr = f.read(8)
+                  if len(hdr) < 8:
+                      continue
+                  magic = hdr[:4]
+                  is_macho = magic in (
+                      b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                      b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                      b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+                  ) or (magic == b"\xca\xfe\xba\xbe" and 1 <= int.from_bytes(hdr[4:8], "big") <= 16)
+                  if not is_macho:
+                      continue
+                  archs = subprocess.check_output(["lipo", "-archs", path], text=True).strip().split()
+                  checked += 1
+                  if target not in archs:
+                      bad.append((path, archs))
+          print(f"Verified {checked} Mach-O binaries contain {target}")
+          if checked < 10:
+              raise SystemExit(f"Too few Mach-O binaries checked: {checked}")
+          if bad:
+              for p, a in bad[:20]:
+                  print(f"ARCH MISMATCH: {p} -> {a}", file=sys.stderr)
+              raise SystemExit(f"{len(bad)} binaries missing {target} slice")
+          PY
+          codesign --verify --verbose=2 dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then
+            ./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool --check-deps
+            QT_QPA_PLATFORM=offscreen python -c "import subprocess, sys, time; p = subprocess.Popen(['./dist/GoldFlashTool.app/Contents/MacOS/GoldFlashTool']); time.sleep(4); rc = p.poll(); p.terminate() if rc is None else None; sys.exit(0 if rc in (None, 0) else rc)"
+          fi
           test -f dist/GoldFlashTool-macOS-${{ matrix.arch }}.dmg
           ls -lh dist/GoldFlashTool-macOS-${{ matrix.arch }}.dmg
 

@@ -17,23 +17,29 @@ if os.path.exists(version_file):
 
 binaries = []
 _added_libs = set()
-for _libusb_cand in (
-    '/opt/homebrew/lib/libusb-1.0.dylib',
-    '/opt/homebrew/lib/libusb-1.0.0.dylib',
-    '/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib',
-    '/opt/homebrew/opt/libusb/lib/libusb-1.0.dylib',
-    '/usr/local/lib/libusb-1.0.dylib',
-    '/usr/local/lib/libusb-1.0.0.dylib',
-    '/usr/local/opt/libusb/lib/libusb-1.0.0.dylib',
-    '/usr/local/opt/libusb/lib/libusb-1.0.dylib',
-    '/opt/local/lib/libusb-1.0.dylib',
-    ctypes.util.find_library('usb-1.0'),
-):
-    if _libusb_cand and os.path.exists(_libusb_cand):
-        _real = os.path.realpath(_libusb_cand)
-        if _real not in _added_libs:
-            binaries.append((_real, '.'))
-            _added_libs.add(_real)
+_env_libusb = os.environ.get("GOLD_LIBUSB_PATH", "").strip()
+if _env_libusb:
+    if not os.path.exists(_env_libusb):
+        raise FileNotFoundError(f"GOLD_LIBUSB_PATH does not exist: {_env_libusb}")
+    binaries.append((os.path.realpath(_env_libusb), '.'))
+else:
+    for _libusb_cand in (
+        '/opt/homebrew/lib/libusb-1.0.dylib',
+        '/opt/homebrew/lib/libusb-1.0.0.dylib',
+        '/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib',
+        '/opt/homebrew/opt/libusb/lib/libusb-1.0.dylib',
+        '/usr/local/lib/libusb-1.0.dylib',
+        '/usr/local/lib/libusb-1.0.0.dylib',
+        '/usr/local/opt/libusb/lib/libusb-1.0.0.dylib',
+        '/usr/local/opt/libusb/lib/libusb-1.0.dylib',
+        '/opt/local/lib/libusb-1.0.dylib',
+        ctypes.util.find_library('usb-1.0'),
+    ):
+        if _libusb_cand and os.path.exists(_libusb_cand):
+            _real = os.path.realpath(_libusb_cand)
+            if _real not in _added_libs:
+                binaries.append((_real, '.'))
+                _added_libs.add(_real)
 
 datas = [
     (os.path.join(BASE_DIR, 'assets'), 'assets'),
@@ -110,7 +116,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    target_arch=None,
+    target_arch=os.environ.get("GOLD_TARGET_ARCH") or None,
     codesign_identity=None,
     entitlements_file=None,
     icon=_icon_file,

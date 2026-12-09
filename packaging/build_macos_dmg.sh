@@ -17,19 +17,35 @@ fi
 
 echo "=== Packaging Gold Flash Tool into macOS DMG (${ARCH_LABEL}) ==="
 
-codesign --force --deep --sign - "${APP_PATH}" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "${APP_PATH}"
 
 rm -rf "${DMG_STAGE}" "${DMG_OUT}"
 mkdir -p "${DMG_STAGE}"
 cp -R "${APP_PATH}" "${DMG_STAGE}/GoldFlashTool.app"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
-hdiutil create \
-    -volname "Gold Flash Tool" \
-    -srcfolder "${DMG_STAGE}" \
-    -ov \
-    -format UDZO \
-    "${DMG_OUT}"
+sync
+sleep 2
+DMG_OK=0
+for attempt in 1 2 3 4 5; do
+    rm -f "${DMG_OUT}"
+    if hdiutil create \
+        -volname "Gold Flash Tool" \
+        -srcfolder "${DMG_STAGE}" \
+        -ov \
+        -format UDZO \
+        "${DMG_OUT}"; then
+        DMG_OK=1
+        break
+    fi
+    echo "hdiutil create attempt ${attempt} failed; retrying..."
+    sync
+    sleep $((attempt * 3))
+done
+if [ "${DMG_OK}" -ne 1 ]; then
+    echo "Error: hdiutil create failed after 5 attempts"
+    exit 1
+fi
 
 rm -rf "${DMG_STAGE}"
 ls -lh "${DMG_OUT}"
