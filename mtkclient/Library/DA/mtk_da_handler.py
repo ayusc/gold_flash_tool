@@ -28,6 +28,20 @@ class DaHandler(metaclass=LogBase):
     def close():
         sys.exit(0)
 
+    def reboot(self, mtk=None, bootmode=None) -> bool:
+        m = mtk if mtk is not None else self.mtk
+        if m is None or getattr(m, "daloader", None) is None:
+            return False
+        state_file = os.path.join(m.config.hwparam_path, ".state")
+        if os.path.exists(state_file):
+            try:
+                os.remove(state_file)
+            except Exception:
+                pass
+        if bootmode is None:
+            bootmode = m.daloader.ShutDownModes.HOME_SCREEN
+        return bool(m.daloader.shutdown(bootmode=bootmode))
+
     def configure_da(self, mtk):
         if mtk.reinited:
             return mtk

@@ -8,18 +8,19 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
-    QDialog, QApplication
+    QDialog, QApplication, QMenu
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
-from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut, QPixmap
 
 from core.engine import GoldEngine
 from core.device_info import PartitionInfo, DeviceInfo, format_size
+from core.paths import get_asset_path
 from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
-from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, monochrome_icon
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal
 from ui.credits import CreditsPage
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
@@ -126,6 +127,12 @@ class WorkerThread(QThread):
                 res = self.engine.lock_bootloader()
                 self.finished_signal.emit(res, "lock_bl", None)
 
+            elif self.task_type == "reboot":
+                mode = self.kwargs.get("mode", "system")
+                label = self.kwargs.get("label", "System")
+                res = self.engine.reboot_device(mode)
+                self.finished_signal.emit(res, "reboot", label)
+
         except Exception as e:
             self.log_signal.emit("error", f"Worker task exception: {e}")
             self.finished_signal.emit(False, self.task_type, str(e))
@@ -134,23 +141,27 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("GOLD FLASH TOOL - Redmi Note 13 5G / 13R Pro / Poco X6 Neo")
+        self.setWindowTitle("Gold Flash Tool - Redmi Note 13 5G / 13R Pro / Poco X6 Neo")
         self.resize(1180, 800)
         self.setMinimumSize(960, 660)
         self.setStyleSheet(MATERIAL3_STYLE)
 
-        self.brand_icon = monochrome_icon("icon.png")
+        self.brand_icon = QPixmap(get_asset_path("icon.png"))
         if not self.brand_icon.isNull():
             self.setWindowIcon(QIcon(self.brand_icon))
 
         self.engine = GoldEngine()
         self.worker: Optional[WorkerThread] = None
         self.update_thread: Optional[UpdateCheckThread] = None
+        self.update_download_dialog: Optional[UpdateDownloadDialog] = None
+        self._update_staging_path: str = ""
+        self._update_target_path: str = ""
+        self._pending_update_paths: Optional[tuple] = None
         self.scatter_info: Optional[ScatterInfo] = None
 
         self._init_ui()
 
-        self.log_terminal.append_log("info", "Welcome to GOLD FLASH TOOL!")
+        self.log_terminal.append_log("info", "Welcome to Gold Flash Tool!")
 
     def _init_ui(self):
         central_widget = QWidget()
@@ -323,6 +334,11 @@ class MainWindow(QMainWindow):
         self.btn_abort.setEnabled(False)
         self.btn_abort.clicked.connect(self._abort_operation)
         actions.addWidget(self.btn_abort)
+
+        self.btn_reboot = QPushButton("Reboot phone")
+        self.btn_reboot.setEnabled(False)
+        self.btn_reboot.clicked.connect(self._show_reboot_menu)
+        actions.addWidget(self.btn_reboot)
         content.addLayout(actions)
 
         connection.add_layout(content)
@@ -657,30 +673,97 @@ class MainWindow(QMainWindow):
         return widget
 
 
-    def _update_connection_ui(self, is_connected: bool, chip_name: str = "Dimensity 6080"):
+    def _update_connection_ui(
+        self,
+        is_connected: bool,
+        chip_name: str = "Dimensity 6080",
+        worker_busy: Optional[bool] = None,
+    ):
+        if worker_busy is None:
+            worker_busy = self.worker is not None and self.worker.isRunning()
         if is_connected:
             self.btn_connect.setEnabled(False)
             self.btn_connect.setText("Phone connected")
             self.btn_abort.setEnabled(True)
+            self.btn_reboot.setEnabled(not worker_busy)
             self.app_sub.setText(f"Redmi Note 13 5G / 13R Pro / POCO X6 Neo ({chip_name})")
             self.status_badge.set_connected("CONNECTED")
             active_slot = getattr(self.engine.device_info, "active_slot", "a")
             self.lbl_active_slot.setText(f"Active slot: {active_slot}")
             if self.scatter_info and len(self.scatter_info.downloadable_partitions) > 0:
-                self.btn_flash_firmware.setEnabled(True)
+                self.btn_flash_firmware.setEnabled(not worker_busy)
         else:
             self.btn_connect.setEnabled(True)
             self.btn_connect.setText("Connect phone")
             self.btn_abort.setEnabled(False)
+            self.btn_reboot.setEnabled(False)
             self.app_sub.setText("Redmi Note 13 5G / 13R Pro / POCO X6 Neo")
             self.status_badge.set_idle("IDLE")
             self.lbl_active_slot.setText("Active slot: —")
             self.btn_flash_firmware.setEnabled(False)
         self._update_firmware_summary()
 
+    def _reset_device_info_ui(self):
+        self.row_cpu.set_value("-")
+        self.row_hwcode.set_value("-")
+        self.row_hwver.set_value("-")
+        self.row_sec.set_value("-")
+        self.row_sla.set_value("-")
+        self.row_sla.val_lbl.setToolTip("")
+        self.row_protocol.set_value("-")
+        self.row_st_type.set_value("-")
+        self.row_st_vendor.set_value("-")
+        self.row_st_id.set_value("-")
+        self.row_st_block.set_value("-")
+        self.row_st_cap.set_value("-")
+        self.row_st_boot.set_value("-")
+
+    def _build_reboot_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.setMinimumWidth(max(180, self.btn_reboot.width()))
+        options = (
+            ("Fastboot", "fastboot"),
+            ("Fastbootd", "fastbootd"),
+            ("Recovery", "recovery"),
+            ("System", "system"),
+        )
+        for label, mode in options:
+            action = menu.addAction(label)
+            action.triggered.connect(lambda checked=False, m=mode, l=label: self._start_reboot(m, l))
+        return menu
+
+    def _show_reboot_menu(self):
+        if not self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
+            return
+        menu = self._build_reboot_menu()
+        menu.exec(self.btn_reboot.mapToGlobal(self.btn_reboot.rect().bottomLeft()))
+
+    def _start_reboot(self, mode: str, label: str):
+        if not self.engine.is_connected:
+            QMessageBox.warning(self, "Not Connected", "Please connect phone first before rebooting.")
+            return
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.warning(self, "Operation In Progress", "Please wait for the active operation to finish.")
+            return
+
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
+        self.btn_flash_firmware.setEnabled(False)
+        self.status_badge.set_busy("REBOOTING...")
+        self.status_label.setText(f"Rebooting phone to {label}...")
+        self.progress_bar.setValue(25)
+
+        self.worker = WorkerThread("reboot", self.engine, mode=mode, label=label)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
     def _start_connection(self):
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
         self.status_badge.set_busy("CONNECTING...")
         self.status_label.setText("Waiting for Preloader USB VCOM... Plug USB now")
         self.progress_bar.setValue(0)
@@ -699,27 +782,17 @@ class MainWindow(QMainWindow):
             if not self.worker.wait(1000):
                 self.worker.terminate()
                 self.worker.wait(200)
-            self._update_connection_ui(False)
+            self._update_connection_ui(self.engine.is_connected, worker_busy=False)
+            if not self.engine.is_connected:
+                self._reset_device_info_ui()
             self.status_label.setText("Operation aborted by user.")
             self.progress_bar.setValue(0)
             self._on_log("warning", "Operation cancelled cleanly.")
         elif self.engine.is_connected:
             self.engine.disconnect()
-            self._update_connection_ui(False)
+            self._update_connection_ui(False, worker_busy=False)
             self.status_label.setText("Device disconnected.")
-            self.row_cpu.set_value("-")
-            self.row_hwcode.set_value("-")
-            self.row_hwver.set_value("-")
-            self.row_sec.set_value("-")
-            self.row_sla.set_value("-")
-            self.row_sla.val_lbl.setToolTip("")
-            self.row_protocol.set_value("-")
-            self.row_st_type.set_value("-")
-            self.row_st_vendor.set_value("-")
-            self.row_st_id.set_value("-")
-            self.row_st_block.set_value("-")
-            self.row_st_cap.set_value("-")
-            self.row_st_boot.set_value("-")
+            self._reset_device_info_ui()
             self._on_log("info", "Device disconnected by user.")
 
     def _choose_scatter_file(self):
@@ -749,7 +822,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Unsupported Scatter File",
                 f"This scatter file is for Platform '{info.platform}' / Device '{info.project}'.\n\n"
-                "GOLD FLASH TOOL only supports Xiaomi gold / iron (MT6833)."
+                "Gold Flash Tool only supports Xiaomi gold / iron (MT6833)."
             )
             self._on_log("error", f"Rejected scatter file for unsupported target: platform={info.platform}, project={info.project}")
             return
@@ -1081,6 +1154,7 @@ class MainWindow(QMainWindow):
 
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
         self.btn_flash_firmware.setEnabled(False)
         self.status_label.setText(f"Flashing firmware ({len(flash_list)} partitions)...")
         self.progress_bar.setValue(0)
@@ -1108,6 +1182,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("read_partitions", self.engine, partitions=partitions, out_dir=out_dir)
         self.worker.log_signal.connect(self._on_log)
@@ -1190,6 +1265,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("write_partition", self.engine, tasks=tasks)
         self.worker.log_signal.connect(self._on_log)
@@ -1258,6 +1334,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("erase_partition", self.engine, part_names=part_names)
         self.worker.log_signal.connect(self._on_log)
@@ -1295,6 +1372,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("format_userdata", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1324,6 +1402,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("unlock_bl", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1354,6 +1433,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
 
         self.worker = WorkerThread("lock_bl", self.engine)
         self.worker.log_signal.connect(self._on_log)
@@ -1428,13 +1508,13 @@ class MainWindow(QMainWindow):
 
     @Slot(bool, str, object)
     def _on_worker_finished(self, success: bool, task_type: str, data: object):
-        self._update_connection_ui(self.engine.is_connected)
+        self._update_connection_ui(self.engine.is_connected, worker_busy=False)
         self.progress_bar.setValue(100 if success else 0)
 
         if task_type == "connect":
             if success:
                 info: DeviceInfo = data
-                self._update_connection_ui(True, info.cpu)
+                self._update_connection_ui(True, info.cpu, worker_busy=False)
                 self.status_label.setText(f"Device Connected • {len(info.partitions)} GPT Partitions Loaded")
 
                 self.row_cpu.set_value(info.cpu)
@@ -1464,9 +1544,21 @@ class MainWindow(QMainWindow):
                     self.part_table.apply_scatter_mapping(scatter_map)
 
             else:
-                self._update_connection_ui(False)
+                self._update_connection_ui(False, worker_busy=False)
                 self.status_badge.set_error()
                 self.status_label.setText("Connection failed. Check USB and try again.")
+
+        elif task_type == "reboot":
+            if not self.engine.is_connected:
+                self._reset_device_info_ui()
+            if success:
+                self.status_label.setText(f"Reboot command sent ({data}).")
+            else:
+                self.status_label.setText(f"Failed to reboot phone to {data}.")
+                QMessageBox.warning(
+                    self, "Reboot Failed",
+                    f"Could not reboot device to {data}. Check Live Console for details."
+                )
 
         elif task_type == "flash_firmware":
             if success:
@@ -1522,6 +1614,19 @@ class MainWindow(QMainWindow):
                 self.status_label.setText("Reading partitions failed or aborted.")
                 QMessageBox.critical(self, "Read Error", "Failed to dump partitions. Check Live Console for details.")
 
+        if self._pending_update_paths:
+            staging_path, target_path = self._pending_update_paths
+            self._pending_update_paths = None
+            reply = QMessageBox.question(
+                self,
+                "Update Ready",
+                "The downloaded update is ready to install. Close and launch the new version now?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if reply == QMessageBox.Yes:
+                self._launch_downloaded_update(staging_path, target_path)
+
 
     def _copy_logs(self):
         text = self.log_terminal.toPlainText()
@@ -1540,6 +1645,9 @@ class MainWindow(QMainWindow):
         self.log_terminal.clear()
 
     def _check_for_updates(self):
+        if self.update_download_dialog is not None:
+            self.update_download_dialog.restore_from_background()
+            return
         if self.update_thread is not None and self.update_thread.isRunning():
             return
         self.btn_check_updates.setEnabled(False)
@@ -1551,7 +1659,8 @@ class MainWindow(QMainWindow):
     @Slot(object, str)
     def _on_update_check_done(self, info: object, error: str):
         self.btn_check_updates.setEnabled(True)
-        self.btn_check_updates.setText("Check for Updates")
+        self.btn_check_updates.setText("Check for updates")
+        self.btn_check_updates.setToolTip("")
 
         if error or info is None:
             QMessageBox.warning(
@@ -1578,23 +1687,74 @@ class MainWindow(QMainWindow):
             )
             return
 
+        if self.update_download_dialog is not None:
+            self.update_download_dialog.restore_from_background()
+            return
+
         staging_path, target_path = get_update_paths(info.asset_name)
+        self._update_staging_path = staging_path
+        self._update_target_path = target_path
+
         dl_dlg = UpdateDownloadDialog(info, staging_path, parent=self)
-        if dl_dlg.exec() == QDialog.Accepted and dl_dlg.completed:
-            try:
-                apply_and_relaunch(staging_path, target_path)
-            except Exception as e:
-                QMessageBox.critical(
-                    self, "Update Error",
-                    f"Update downloaded, but failed to launch the new version:\n{e}"
+        dl_dlg.progress_percent_signal.connect(self._on_update_progress_percent)
+        dl_dlg.minimized_signal.connect(self._on_update_minimized)
+        dl_dlg.download_finished.connect(self._on_update_download_finished)
+        self.update_download_dialog = dl_dlg
+        self.btn_check_updates.setText("Updating... 0%")
+        self.btn_check_updates.setToolTip("Click to view update download progress")
+        dl_dlg.show()
+
+    @Slot(int)
+    def _on_update_progress_percent(self, pct: int):
+        if self.update_download_dialog is None:
+            return
+        if pct >= 0:
+            self.btn_check_updates.setText(f"Updating... {pct}%")
+        else:
+            self.btn_check_updates.setText("Updating...")
+
+    @Slot()
+    def _on_update_minimized(self):
+        if self.worker is None or not self.worker.isRunning():
+            self.status_label.setText("Downloading update in background... Click 'Updating...' to reopen.")
+
+    def _launch_downloaded_update(self, staging_path: str, target_path: str):
+        try:
+            apply_and_relaunch(staging_path, target_path)
+        except Exception as e:
+            QMessageBox.critical(
+                self, "Update Error",
+                f"Update downloaded, but failed to launch the new version:\n{e}"
+            )
+            return
+        self._quit_for_update()
+
+    @Slot(bool, bool, str)
+    def _on_update_download_finished(self, completed: bool, was_cancelled: bool, error_message: str):
+        staging_path = self._update_staging_path
+        target_path = self._update_target_path
+        self.update_download_dialog = None
+        self.btn_check_updates.setEnabled(True)
+        self.btn_check_updates.setText("Check for updates")
+        self.btn_check_updates.setToolTip("")
+
+        if completed:
+            if self.worker is not None and self.worker.isRunning():
+                self._pending_update_paths = (staging_path, target_path)
+                self.log_terminal.append_log(
+                    "info",
+                    "Update download finished in background. It will prompt to install once the active device operation finishes."
                 )
+                self.status_label.setText("Update downloaded • Waiting for active device operation to finish")
                 return
-            self._quit_for_update()
-        elif not dl_dlg.was_cancelled and dl_dlg.error_message:
+            self._launch_downloaded_update(staging_path, target_path)
+        elif not was_cancelled and error_message:
             QMessageBox.warning(
                 self, "Download Failed",
-                f"Failed to download update:\n{dl_dlg.error_message}"
+                f"Failed to download update:\n{error_message}"
             )
+        elif was_cancelled and (self.worker is None or not self.worker.isRunning()):
+            self.status_label.setText("Update download cancelled.")
 
     def _quit_for_update(self):
         try:
@@ -1605,3 +1765,11 @@ class MainWindow(QMainWindow):
             self.worker.wait(1000)
         self.close()
         QApplication.quit()
+
+    def closeEvent(self, event):
+        if self.update_download_dialog is not None:
+            try:
+                self.update_download_dialog.cancel_and_wait()
+            except Exception:
+                pass
+        super().closeEvent(event)
