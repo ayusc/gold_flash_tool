@@ -346,14 +346,14 @@ class PartitionTableWidget(QWidget):
     def _on_read_clicked(self):
         sel = self.get_selected_partitions()
         if not sel:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
         self.read_requested.emit(sel)
 
     def _on_write_clicked(self):
         sel = self.get_selected_partitions()
         if not sel:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
 
         for p in sel:
@@ -405,7 +405,7 @@ class PartitionTableWidget(QWidget):
     def _on_erase_clicked(self):
         sel = self.get_selected_partitions()
         if not sel:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
         self.erase_requested.emit(sel)
 

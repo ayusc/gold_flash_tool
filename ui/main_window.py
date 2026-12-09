@@ -800,12 +800,19 @@ class MainWindow(QMainWindow):
         self.row_st_cap.set_value("-")
         self.row_st_boot.set_value("-")
 
+    def _show_phone_not_connected(self):
+        QMessageBox.warning(
+            self,
+            "Phone not connected",
+            "Connect your phone in Preloader mode from the Device tab, then try again.",
+        )
+
     def _start_reboot(self, mode: str, label: str):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first before rebooting.")
+            self._show_phone_not_connected()
             return
         if self.worker is not None and self.worker.isRunning():
-            QMessageBox.warning(self, "Operation In Progress", "Please wait for the active operation to finish.")
+            QMessageBox.warning(self, "Operation in progress", "Wait for the current operation to finish, then try again.")
             return
 
         self.btn_connect.setEnabled(False)
@@ -827,7 +834,7 @@ class MainWindow(QMainWindow):
         self.btn_abort.setEnabled(True)
         self.reboot_actions.setEnabled(False)
         self.status_badge.set_busy("CONNECTING...")
-        self.status_label.setText("Waiting for Preloader USB VCOM... Plug USB now")
+        self.status_label.setText("Waiting for Preloader mode. Plug in the powered-off phone.")
         self.progress_bar.setValue(0)
 
         self.worker = WorkerThread("connect", self.engine)
@@ -866,7 +873,7 @@ class MainWindow(QMainWindow):
             return
 
         if not filepath.lower().endswith(".txt"):
-            QMessageBox.critical(self, "Invalid File", "Scatter file must be in .txt format!")
+            QMessageBox.critical(self, "Invalid scatter file", "Choose a MediaTek scatter file with a .txt extension.")
             return
 
         self._load_scatter_path(filepath)
@@ -874,7 +881,7 @@ class MainWindow(QMainWindow):
     def _load_scatter_path(self, filepath: str):
         info = parse_scatter_file(filepath)
         if not info or not info.partitions:
-            QMessageBox.warning(self, "Parse Error", "Failed to parse scatter file or no partitions found.")
+            QMessageBox.warning(self, "Could not load scatter file", "No partitions could be read. Check that you selected the scatter file from the extracted firmware package.")
             return
 
         plat = (info.platform or "").strip().upper()
@@ -882,9 +889,9 @@ class MainWindow(QMainWindow):
         if (plat and plat != "MT6833") or (proj and "gold" not in proj and "iron" not in proj):
             QMessageBox.warning(
                 self,
-                "Unsupported Scatter File",
-                f"This scatter file is for Platform '{info.platform}' / Device '{info.project}'.\n\n"
-                "Gold Flash Tool only supports Xiaomi gold / iron (MT6833)."
+                "Unsupported scatter file",
+                f"This scatter file targets {info.project} ({info.platform}).\n\n"
+                "Choose firmware for a supported gold or iron device (MT6833)."
             )
             self._on_log("error", f"Rejected scatter file for unsupported target: platform={info.platform}, project={info.project}")
             return
@@ -1135,11 +1142,11 @@ class MainWindow(QMainWindow):
 
     def _start_firmware_flash(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone in Preloader mode first before flashing firmware.")
+            self._show_phone_not_connected()
             return
 
         if not self.scatter_info:
-            QMessageBox.warning(self, "No Scatter", "Please load a valid scatter text file first.")
+            QMessageBox.warning(self, "Firmware package needed", "Choose a scatter file on the Firmware page, then try again.")
             return
 
         flash_list = []
@@ -1168,34 +1175,31 @@ class MainWindow(QMainWindow):
                             break
 
                 if not f_path or not os.path.exists(f_path):
-                    QMessageBox.warning(self, "Missing Image", f"Cannot flash [{p_name}]: image file [{f_name}] is missing!")
+                    QMessageBox.warning(self, "Firmware image missing", f"Could not find {f_name} for {p_name}. Check that the firmware package is fully extracted.")
                     return
 
                 flash_list.append({"part_name": p_name, "file_path": f_path})
 
         if not flash_list:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
 
         crit_selected = [p["part_name"] for p in flash_list if p["part_name"].lower() in CRITICAL_PARTITIONS]
         if crit_selected:
             crit_str = ", ".join(crit_selected)
             reply1 = QMessageBox.warning(
-                self, "⚠️ Warning: Critical Partitions Selected",
-                f"You have selected critical partitions for flashing:\n\n[{crit_str}]\n\n"
-                f"Total partitions selected to flash: {len(flash_list)}\n\n"
-                f"Flashing critical partitions may cause loss of IMEI, baseband, or device boot failure.\n\n"
-                f"Are you sure you want to proceed?",
+                self, "Critical partitions selected",
+                f"Your selection of {len(flash_list)} partitions includes these critical partitions:\n{crit_str}\n\n"
+                "Flashing them can cause loss of IMEI, modem functionality, or the ability to boot. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply1 != QMessageBox.Yes:
                 return
 
             reply2 = QMessageBox.critical(
-                self, "⚠️ FINAL CONFIRMATION: Flash Firmware",
-                f"FINAL CONFIRMATION:\n\n"
-                f"Please confirm AGAIN that you want to flash {len(flash_list)} partition(s), including:\n[{crit_str}].\n\n"
-                f"This action CANNOT be undone! Proceed?",
+                self, "Final confirmation: Flash firmware",
+                f"Flash the {len(flash_list)} selected partitions, including {crit_str}?\n\n"
+                "This action cannot be undone.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply2 != QMessageBox.Yes:
@@ -1229,11 +1233,11 @@ class MainWindow(QMainWindow):
 
     def _handle_read_partitions(self, partitions: List[PartitionInfo]):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first before reading partitions.")
+            self._show_phone_not_connected()
             return
 
         if not partitions:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
 
         out_dir = QFileDialog.getExistingDirectory(self, "Select Output Directory to Save Partitions")
@@ -1254,11 +1258,11 @@ class MainWindow(QMainWindow):
 
     def _handle_write_partition(self, payload):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first before flashing.")
+            self._show_phone_not_connected()
             return
 
         if not payload:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
 
         tasks = []
@@ -1284,20 +1288,18 @@ class MainWindow(QMainWindow):
         if crit_tasks:
             crit_names = ", ".join([t["part_name"] for t in crit_tasks])
             reply1 = QMessageBox.warning(
-                self, "⚠️ Warning: Critical Partition",
-                f"You have selected critical system partition(s):\n[{crit_names}]\n\n"
-                f"Modifying these partitions may risk permanent IMEI loss, baseband failure, or bootloops.\n\n"
-                f"Are you sure you want to proceed?",
+                self, "Critical partitions selected",
+                f"Your selection includes these critical partitions:\n{crit_names}\n\n"
+                "Flashing them can cause permanent IMEI loss, modem failure, or boot loops. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply1 != QMessageBox.Yes:
                 return
 
             reply2 = QMessageBox.critical(
-                self, "⚠️ FINAL CONFIRMATION: Flash Critical Partition",
-                f"FINAL CONFIRMATION:\n\n"
-                f"Please confirm AGAIN that you want to flash [{crit_names}].\n\n"
-                f"This action CANNOT be undone! Proceed?",
+                self, "Final confirmation: Flash critical partitions",
+                f"Flash the selected images to {crit_names}?\n\n"
+                "This action cannot be undone.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply2 != QMessageBox.Yes:
@@ -1337,14 +1339,14 @@ class MainWindow(QMainWindow):
 
     def _handle_erase_partition(self, partitions):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            self._show_phone_not_connected()
             return
 
         if not isinstance(partitions, list):
             partitions = [partitions]
 
         if not partitions:
-            QMessageBox.warning(self, "No Selection", "Please select at least one partition for the operation !")
+            QMessageBox.warning(self, "No partitions selected", "Select at least one partition, then try again.")
             return
 
         part_names = [p.name for p in partitions]
@@ -1354,20 +1356,18 @@ class MainWindow(QMainWindow):
         crit_names = ", ".join([p.name for p in partitions if p.name.lower() in CRITICAL_PARTITIONS])
         if is_critical:
             reply1 = QMessageBox.warning(
-                self, "⚠️ Warning: Critical Partition Erase",
-                f"You are attempting to ERASE critical system partition(s):\n[{crit_names}]!\n\n"
-                f"Erasing these partitions may permanently destroy your IMEI, baseband calibration, or hard brick your phone.\n\n"
-                f"Are you sure you want to proceed?",
+                self, "Critical partitions selected",
+                f"Your selection includes these critical partitions:\n{crit_names}\n\n"
+                "Erasing them can permanently remove IMEI or modem calibration data or make the phone unbootable. Continue?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply1 != QMessageBox.Yes:
                 return
 
             reply2 = QMessageBox.critical(
-                self, "⚠️ FINAL CONFIRMATION: Critical Partition Erase",
-                f"FINAL WARNING:\n\n"
-                f"Confirm AGAIN: Are you 100% SURE you want to permanently ERASE [{crit_names}]?\n\n"
-                f"This CANNOT be recovered without an existing backup! Proceed?",
+                self, "Final confirmation: Erase critical partitions",
+                f"Permanently erase {crit_names}?\n\n"
+                "You need an existing backup to recover the erased data.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply2 != QMessageBox.Yes:
@@ -1375,17 +1375,15 @@ class MainWindow(QMainWindow):
         else:
             if len(partitions) == 1:
                 confirm_msg = (
-                    f"Are you ABSOLUTELY sure you want to format/erase partition [{part_names[0]}]?\n\n"
-                    f"This will permanently erase all data in this partition!"
+                    f"Permanently erase all data in {part_names[0]}?"
                 )
             else:
                 confirm_msg = (
-                    f"Are you ABSOLUTELY sure you want to format/erase all {len(partitions)} partition(s):\n"
-                    f"[{names_str}]?\n\n"
-                    f"This will permanently erase all data in these partitions!"
+                    f"Permanently erase all data in these {len(partitions)} partitions?\n\n"
+                    f"{names_str}"
                 )
             reply = QMessageBox.critical(
-                self, "⚠️ Danger: Erase Partition",
+                self, "Confirm partition erase",
                 confirm_msg,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
@@ -1406,25 +1404,21 @@ class MainWindow(QMainWindow):
 
     def _quick_format_userdata(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            self._show_phone_not_connected()
             return
 
         reply1 = QMessageBox.warning(
-            self, "Confirm Factory Reset",
-            "WARNING: This will format userdata, metadata, and cache partitions.\n\n"
-            "All personal data, installed apps, and device settings will be wiped.\n\n"
-            "Do you want to proceed?",
+            self, "Confirm factory reset",
+            "A factory reset erases personal data, installed apps, and device settings "
+            "by formatting userdata, metadata, and cache. Continue?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if reply1 != QMessageBox.Yes:
             return
 
         reply2 = QMessageBox.critical(
-            self, "⚠️ FINAL CONFIRMATION: Factory Reset",
-            "FINAL WARNING:\n\n"
-            "Confirm AGAIN: Are you 100% SURE you want to format user data?\n"
-            "This operation CANNOT be undone!\n\n"
-            "Proceed with Factory Reset?",
+            self, "Final confirmation: Factory reset",
+            "Permanently erase user data and reset the phone? This action cannot be undone.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if reply2 != QMessageBox.Yes:
@@ -1444,17 +1438,12 @@ class MainWindow(QMainWindow):
 
     def _quick_unlock_bl(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(
-                self, "Not Connected",
-                "Please connect phone in Preloader/DA mode (Device Connection tab) first.\n"
-                "Instant Unlock flashes preloader & patched lk to both slots and wipes userdata/metadata."
-            )
+            self._show_phone_not_connected()
             return
 
         reply = QMessageBox.warning(
-            self, "Unlock Bootloader (Instant)",
-            "This process will erase your data completely !\n"
-            "Please backup your data beforehand and then click on OK",
+            self, "Confirm bootloader unlock",
+            "Unlocking the bootloader erases all user data. Back up your files before continuing.",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel
         )
         if reply != QMessageBox.Ok:
@@ -1474,18 +1463,12 @@ class MainWindow(QMainWindow):
 
     def _quick_lock_bl(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(
-                self, "Not Connected",
-                "Please connect phone in Preloader/DA mode (Device Connection tab) first.\n"
-                "Spoof Lock State flashes preloader & gold-kaeru.bin to both slots and wipes userdata/metadata."
-            )
+            self._show_phone_not_connected()
             return
 
         reply = QMessageBox.warning(
-            self, "Spoof Lock State",
-            "This process will erase your data completely !\n"
-            "Please backup your data beforehand and then click on OK\n"
-            "Your bootloader must be unlocked for using this function !",
+            self, "Confirm lock-state spoofing",
+            "This requires an unlocked bootloader and erases all user data. Back up your files before continuing.",
             QMessageBox.Ok | QMessageBox.Cancel, QMessageBox.Cancel
         )
         if reply != QMessageBox.Ok:
@@ -1505,15 +1488,12 @@ class MainWindow(QMainWindow):
 
     def _quick_change_slot(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(
-                self, "Not Connected",
-                "Please connect phone in Preloader/DA mode first."
-            )
+            self._show_phone_not_connected()
             return
         if self.worker is not None and self.worker.isRunning():
             QMessageBox.warning(
-                self, "Operation In Progress",
-                "Please wait for the active operation to finish."
+                self, "Operation in progress",
+                "Wait for the current operation to finish, then try again."
             )
             return
 
@@ -1547,7 +1527,7 @@ class MainWindow(QMainWindow):
 
     def _quick_backup_efs(self):
         if not self.engine.is_connected:
-            QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
+            self._show_phone_not_connected()
             return
 
         out_dir = QFileDialog.getExistingDirectory(self, "Select Directory to Store Critical Partitions Backup")
@@ -1561,14 +1541,14 @@ class MainWindow(QMainWindow):
         ]
         parts_to_backup = [p for p in self.engine.device_info.partitions if p.name.lower() in efs_names]
         if not parts_to_backup:
-            QMessageBox.warning(self, "Error", "No critical partitions found.")
+            QMessageBox.warning(self, "No critical partitions found", "The device partition table contains no partitions for this backup.")
             return
 
         self._handle_read_partitions(parts_to_backup)
 
     def _quick_export_gpt(self):
         if not self.engine.device_info.partitions:
-            QMessageBox.warning(self, "No GPT Loaded", "Connect phone and read GPT table first.")
+            QMessageBox.warning(self, "Partition table unavailable", "Connect your phone in Preloader mode to load its partition table before exporting.")
             return
 
         out_path, _ = QFileDialog.getSaveFileName(self, "Save GPT Partition Table", "partitions_gold.json", "JSON (*.json);;Text (*.txt)")
@@ -1593,7 +1573,7 @@ class MainWindow(QMainWindow):
             self._on_log("success", f"GPT Partition Table exported to: {out_path}")
             QMessageBox.information(self, "Exported", f"Successfully exported GPT layout to:\n{out_path}")
         except Exception as e:
-            QMessageBox.warning(self, "Export Failed", f"Error exporting GPT: {e}")
+            QMessageBox.warning(self, "Could not export partition table", f"The partition table could not be saved.\n\n{e}")
 
     @Slot(str, str)
     def _on_log(self, level: str, msg: str):
@@ -1660,8 +1640,8 @@ class MainWindow(QMainWindow):
             else:
                 self.status_label.setText(f"Failed to reboot phone to {data}.")
                 QMessageBox.warning(
-                    self, "Reboot Failed",
-                    f"Could not reboot device to {data}. Check Live Console for details."
+                    self, "Reboot failed",
+                    f"The phone could not reboot to {data}. Check the Console tab for details."
                 )
 
         elif task_type == "flash_firmware":
@@ -1670,7 +1650,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Flash Complete", f"Successfully flashed all {data} partitions from scatter!")
             else:
                 self.status_label.setText("Firmware flash failed or aborted.")
-                QMessageBox.critical(self, "Flash Error", "Firmware flash encountered an error. Check Live Console for details.")
+                QMessageBox.critical(self, "Firmware flash did not complete", "Check the Console tab for details.")
 
         elif task_type == "format_userdata":
             if success:
@@ -1678,21 +1658,21 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Factory Reset", "Userdata, metadata, and cache partitions have been formatted successfully.")
             else:
                 self.status_label.setText("Factory Reset Failed.")
-                QMessageBox.warning(self, "Format Failed", "Could not format userdata partitions. Check Live Console for details.")
+                QMessageBox.warning(self, "Factory reset failed", "Could not complete the factory reset. Check the Console tab for details.")
 
         elif task_type == "unlock_bl":
             if success:
                 self.status_label.setText("Bootloader Unlocked Successfully!")
             else:
                 self.status_label.setText("Bootloader Unlock Failed.")
-                QMessageBox.warning(self, "Unlock Failed", "Bootloader unlock failed. See Live Console for details.")
+                QMessageBox.warning(self, "Bootloader unlock failed", "Check the Console tab for details.")
 
         elif task_type == "lock_bl":
             if success:
                 self.status_label.setText("Spoof Lock State Completed!")
             else:
                 self.status_label.setText("Spoof Lock State Failed.")
-                QMessageBox.warning(self, "Spoof Lock State Failed", "Spoof Lock State failed. See Live Console for details.")
+                QMessageBox.warning(self, "Could not spoof lock state", "Check the Console tab for details.")
 
         elif task_type == "change_slot":
             if success and data:
@@ -1710,8 +1690,8 @@ class MainWindow(QMainWindow):
                 self.status_label.setText("Failed to change boot slot.")
                 QMessageBox.warning(
                     self,
-                    "Change Slot Failed",
-                    "Could not change boot slot. Check Live Console for details."
+                    "Could not switch boot slots",
+                    "Check the Console tab for details."
                 )
 
         elif task_type == "write_partition":
@@ -1720,7 +1700,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Flash Success", f"Partition(s) [{data}] flashed successfully!")
             else:
                 self.status_label.setText(f"Flashing [{data}] failed or aborted.")
-                QMessageBox.critical(self, "Flash Error", f"Failed to flash [{data}]. Check Live Console for details.")
+                QMessageBox.critical(self, "Partition flash did not complete", f"Could not finish flashing {data}. Check the Console tab for details.")
 
         elif task_type == "erase_partition":
             if success:
@@ -1728,7 +1708,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Erase Success", f"Partition(s) [{data}] erased successfully!")
             else:
                 self.status_label.setText(f"Erasing [{data}] failed or aborted.")
-                QMessageBox.critical(self, "Erase Error", f"Failed to erase [{data}]. Check Live Console for details.")
+                QMessageBox.critical(self, "Partition erase did not complete", f"Could not finish erasing {data}. Check the Console tab for details.")
 
         elif task_type == "read_partitions":
             if success:
@@ -1736,7 +1716,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Read Success", f"Partitions dumped successfully to:\n{data}")
             else:
                 self.status_label.setText("Reading partitions failed or aborted.")
-                QMessageBox.critical(self, "Read Error", "Failed to dump partitions. Check Live Console for details.")
+                QMessageBox.critical(self, "Partition read did not complete", "Check the Console tab for details.")
 
         if self._pending_update_paths:
             staging_path, target_path = self._pending_update_paths
@@ -1788,8 +1768,8 @@ class MainWindow(QMainWindow):
 
         if error or info is None:
             QMessageBox.warning(
-                self, "Check for Updates",
-                f"Failed to check for updates:\n{error or 'Unknown error'}"
+                self, "Could not check for updates",
+                f"Try again later.\n\n{error or 'No error details were provided.'}"
             )
             return
 
@@ -1806,8 +1786,8 @@ class MainWindow(QMainWindow):
 
         if self.worker is not None and self.worker.isRunning():
             QMessageBox.warning(
-                self, "Operation In Progress",
-                "Please wait for the active device operation to finish or disconnect before updating."
+                self, "Operation in progress",
+                "Wait for the current device operation to finish before installing the update."
             )
             return
 
@@ -1847,8 +1827,8 @@ class MainWindow(QMainWindow):
             apply_and_relaunch(staging_path, target_path)
         except Exception as e:
             QMessageBox.critical(
-                self, "Update Error",
-                f"Update downloaded, but failed to launch the new version:\n{e}"
+                self, "Could not install update",
+                f"The update downloaded successfully. The new version could not be started.\n\n{e}"
             )
             return
         self._quit_for_update()
@@ -1874,8 +1854,8 @@ class MainWindow(QMainWindow):
             self._launch_downloaded_update(staging_path, target_path)
         elif not was_cancelled and error_message:
             QMessageBox.warning(
-                self, "Download Failed",
-                f"Failed to download update:\n{error_message}"
+                self, "Could not download update",
+                f"Try downloading the update again.\n\n{error_message}"
             )
         elif was_cancelled and (self.worker is None or not self.worker.isRunning()):
             self.status_label.setText("Update download cancelled.")
