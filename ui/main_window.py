@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
-    QDialog, QApplication, QMenu
+    QDialog, QApplication, QMenu, QScrollArea
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
 from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut, QPixmap
@@ -126,6 +126,11 @@ class WorkerThread(QThread):
             elif self.task_type == "lock_bl":
                 res = self.engine.lock_bootloader()
                 self.finished_signal.emit(res, "lock_bl", None)
+
+            elif self.task_type == "change_slot":
+                target_slot = self.kwargs.get("target_slot")
+                new_slot = self.engine.change_active_slot(target_slot=target_slot)
+                self.finished_signal.emit(bool(new_slot), "change_slot", new_slot)
 
             elif self.task_type == "reboot":
                 mode = self.kwargs.get("mode", "system")
@@ -585,6 +590,18 @@ class MainWindow(QMainWindow):
         heading.setProperty("class", "PageTitle")
         layout.addWidget(heading)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        cards_layout = QVBoxLayout(container)
+        cards_layout.setContentsMargins(0, 0, 4, 0)
+        cards_layout.setSpacing(14)
+
         card_wipe = ActionCard(
             "icon_trash.png",
             "Format Userdata, Metadata & Cache (Factory Reset)",
@@ -594,7 +611,7 @@ class MainWindow(QMainWindow):
             parent=self
         )
         card_wipe.clicked.connect(self._quick_format_userdata)
-        layout.addWidget(card_wipe)
+        cards_layout.addWidget(card_wipe)
 
         card_unlock = ActionCard(
             "icon_unlock.png",
@@ -604,7 +621,7 @@ class MainWindow(QMainWindow):
             parent=self
         )
         card_unlock.clicked.connect(self._quick_unlock_bl)
-        layout.addWidget(card_unlock)
+        cards_layout.addWidget(card_unlock)
 
         card_lock = ActionCard(
             "icon_lock.png",
@@ -615,7 +632,17 @@ class MainWindow(QMainWindow):
             parent=self
         )
         card_lock.clicked.connect(self._quick_lock_bl)
-        layout.addWidget(card_lock)
+        cards_layout.addWidget(card_lock)
+
+        card_slot = ActionCard(
+            "icon_slot.png",
+            "Change Slot",
+            "Changes the active boot slot from _a to _b and vice versa.",
+            button_text="Change Slot",
+            parent=self
+        )
+        card_slot.clicked.connect(self._quick_change_slot)
+        cards_layout.addWidget(card_slot)
 
         card_efs = ActionCard(
             "icon_backup.png",
@@ -625,7 +652,7 @@ class MainWindow(QMainWindow):
             parent=self
         )
         card_efs.clicked.connect(self._quick_backup_efs)
-        layout.addWidget(card_efs)
+        cards_layout.addWidget(card_efs)
 
         card_gpt = ActionCard(
             "icon_gpt.png",
@@ -635,9 +662,11 @@ class MainWindow(QMainWindow):
             parent=self
         )
         card_gpt.clicked.connect(self._quick_export_gpt)
-        layout.addWidget(card_gpt)
+        cards_layout.addWidget(card_gpt)
 
-        layout.addStretch()
+        cards_layout.addStretch()
+        scroll.setWidget(container)
+        layout.addWidget(scroll)
         return widget
 
     def _build_logs_tab(self) -> QWidget:
@@ -1439,6 +1468,48 @@ class MainWindow(QMainWindow):
         self.worker.finished_signal.connect(self._on_worker_finished)
         self.worker.start()
 
+    def _quick_change_slot(self):
+        if not self.engine.is_connected:
+            QMessageBox.warning(
+                self, "Not Connected",
+                "Please connect phone in Preloader/DA mode first."
+            )
+            return
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.warning(
+                self, "Operation In Progress",
+                "Please wait for the active operation to finish."
+            )
+            return
+
+        current_slot = getattr(self.engine.device_info, "active_slot", "a") or "a"
+        target_slot = "b" if current_slot == "a" else "a"
+        reply = QMessageBox.question(
+            self,
+            "Change Boot Slot",
+            f"Switch active boot slot from _{current_slot} to _{target_slot}?\n\n"
+            f"Make sure slot _{target_slot} has valid firmware installed before switching. "
+            f"PreLoader will automatically sync the boot partition on the next reboot.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+        self.btn_reboot.setEnabled(False)
+        self.btn_flash_firmware.setEnabled(False)
+        self.status_badge.set_busy("SWITCHING SLOT...")
+        self.status_label.setText(f"Changing active boot slot (_{current_slot} -> _{target_slot})...")
+        self.progress_bar.setValue(0)
+
+        self.worker = WorkerThread("change_slot", self.engine, target_slot=target_slot)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
     def _quick_backup_efs(self):
         if not self.engine.is_connected:
             QMessageBox.warning(self, "Not Connected", "Please connect phone first.")
@@ -1587,6 +1658,26 @@ class MainWindow(QMainWindow):
             else:
                 self.status_label.setText("Spoof Lock State Failed.")
                 QMessageBox.warning(self, "Spoof Lock State Failed", "Spoof Lock State failed. See Live Console for details.")
+
+        elif task_type == "change_slot":
+            if success and data:
+                self.part_table.load_partitions(self.engine.device_info.partitions)
+                if self.scatter_info:
+                    scatter_map = {sp.name.lower(): sp.file_path for sp in self.scatter_info.downloadable_partitions}
+                    self.part_table.apply_scatter_mapping(scatter_map)
+                self.status_label.setText(f"Active boot slot changed to _{data}!")
+                QMessageBox.information(
+                    self,
+                    "Boot Slot Changed",
+                    f"Active boot slot successfully changed to _{data} and verified.\n\nReboot the phone to boot from slot _{data}."
+                )
+            else:
+                self.status_label.setText("Failed to change boot slot.")
+                QMessageBox.warning(
+                    self,
+                    "Change Slot Failed",
+                    "Could not change boot slot. Check Live Console for details."
+                )
 
         elif task_type == "write_partition":
             if success:

@@ -2,7 +2,8 @@ import os
 import sys
 import time
 import logging
-from struct import unpack
+import zlib
+from struct import pack, unpack
 from typing import List, Optional, Callable, Dict, Any
 
 from core.device_info import PartitionInfo, DeviceInfo, StorageInfo
@@ -10,6 +11,89 @@ from core.gold_resolver import resolve_gold_da, resolve_gold_preloader, resolve_
 
 SUPPORTED_HW_CODE = 0x989
 SUPPORTED_HW_SUB_CODE = 0x8A00
+
+BOOTCTRL_OFFSET = 0x800
+BOOTCTRL_SIZE = 0x20
+BOOTCTRL_MAGIC = 0x42414342
+BOOTCTRL_LEGACY_MAGIC = 0x42435042
+RSC_WRITE_SIZE = 0x100
+
+
+def parse_active_slot_from_misc(data: bytes) -> Optional[str]:
+    if not data or len(data) < BOOTCTRL_OFFSET + BOOTCTRL_SIZE:
+        return None
+
+    ctrl = data[BOOTCTRL_OFFSET:BOOTCTRL_OFFSET + BOOTCTRL_SIZE]
+    magic = unpack("<I", ctrl[4:8])[0]
+    if magic == BOOTCTRL_MAGIC:
+        stored_crc = unpack("<I", ctrl[0x1C:0x20])[0]
+        calc_crc = zlib.crc32(ctrl[:0x1C]) & 0xFFFFFFFF
+        if stored_crc == calc_crc:
+            prio0 = ctrl[0x0C] & 0x0F
+            prio1 = ctrl[0x0E] & 0x0F
+            return "b" if prio1 > prio0 else "a"
+        return "a"
+
+    legacy_magic = unpack("<I", ctrl[0:4])[0]
+    if legacy_magic == BOOTCTRL_LEGACY_MAGIC:
+        prio0 = ctrl[0x06]
+        prio1 = ctrl[0x09]
+        return "b" if prio1 > prio0 else "a"
+
+    sub = ctrl[0:4]
+    if b"_b" in sub or b"slot_b" in sub or sub.startswith(b"b\x00"):
+        return "b"
+    if b"_a" in sub or b"slot_a" in sub or sub.startswith(b"a\x00"):
+        return "a"
+    return None
+
+
+def build_switched_bootctrl_chunk(orig_misc_4k: bytes, target_slot: str) -> bytes:
+    target_slot = (target_slot or "").strip().lstrip("_").lower()
+    if target_slot not in ("a", "b"):
+        raise ValueError(f"Unsupported target slot: {target_slot!r}")
+    if not orig_misc_4k or len(orig_misc_4k) < BOOTCTRL_OFFSET + RSC_WRITE_SIZE:
+        raise ValueError(
+            f"misc buffer too small: need at least {BOOTCTRL_OFFSET + RSC_WRITE_SIZE} bytes"
+        )
+
+    chunk = bytearray(orig_misc_4k[BOOTCTRL_OFFSET:BOOTCTRL_OFFSET + RSC_WRITE_SIZE])
+    orig_ctrl = chunk[0:BOOTCTRL_SIZE]
+    orig_magic = unpack("<I", orig_ctrl[4:8])[0]
+    orig_crc = unpack("<I", orig_ctrl[0x1C:0x20])[0]
+    has_valid_ctrl = (
+        orig_magic == BOOTCTRL_MAGIC
+        and orig_crc == (zlib.crc32(orig_ctrl[:0x1C]) & 0xFFFFFFFF)
+    )
+
+    target_idx = 0 if target_slot == "a" else 1
+    other_idx = 1 - target_idx
+
+    if has_valid_ctrl:
+        ctrl = bytearray(orig_ctrl)
+    else:
+        ctrl = bytearray(BOOTCTRL_SIZE)
+        ctrl[8] = 1
+        ctrl[9] = 2
+        ctrl[0x0C + other_idx * 2] = 0x7E
+
+    ctrl[0:4] = b"_a\x00\x00" if target_slot == "a" else b"_b\x00\x00"
+    ctrl[4:8] = pack("<I", BOOTCTRL_MAGIC)
+    if ctrl[8] == 0:
+        ctrl[8] = 1
+    if (ctrl[9] & 0x07) < 2:
+        ctrl[9] = (ctrl[9] & 0xF8) | 2
+
+    ctrl[0x0C + target_idx * 2] = 0x7F
+    ctrl[0x0C + target_idx * 2 + 1] &= 0xFE
+
+    other_b0 = ctrl[0x0C + other_idx * 2]
+    if (other_b0 & 0x0F) >= 0x0F:
+        ctrl[0x0C + other_idx * 2] = (other_b0 & 0xF0) | 0x0E
+
+    ctrl[0x1C:0x20] = pack("<I", zlib.crc32(ctrl[:0x1C]) & 0xFFFFFFFF)
+    chunk[0:BOOTCTRL_SIZE] = ctrl
+    return bytes(chunk)
 
 class MtkLogHandler(logging.Handler):
     def __init__(self, engine):
@@ -333,6 +417,7 @@ class GoldEngine:
 
             active_slot = self.detect_active_slot()
             self.device_info.active_slot = active_slot
+            self._sync_partition_active_slots(active_slot)
             self.log("info", f"Active boot slot: [{active_slot}]")
 
             if self.progress_callback:
@@ -471,11 +556,24 @@ class GoldEngine:
             self.log("debug", traceback.format_exc())
             return []
 
+    def _find_bootctrl_partition(self) -> Optional[PartitionInfo]:
+        parts = getattr(self.device_info, "partitions", None) or []
+        for name in ("misc", "para"):
+            match = next((p for p in parts if p.name.lower() == name), None)
+            if match is not None:
+                return match
+        return None
+
+    def _sync_partition_active_slots(self, active_slot: str):
+        suffix = f"_{(active_slot or 'a').strip().lstrip('_').lower()}"
+        for p in getattr(self.device_info, "partitions", None) or []:
+            p.is_active_slot = p.name.lower().endswith(suffix)
+
     def detect_active_slot(self) -> str:
         if not self.mtk or not self.mtk.daloader:
             return "a"
         try:
-            target = next((p for p in self.device_info.partitions if p.name.lower() in ["misc", "para"]), None)
+            target = self._find_bootctrl_partition()
             if target:
                 data = self.mtk.daloader.readflash(
                     addr=target.offset_bytes,
@@ -484,22 +582,117 @@ class GoldEngine:
                     parttype="user",
                     display=False
                 )
-                if data and len(data) >= 0x810:
-                    sub = data[0x800:0x804]
-                    if b"_b" in sub or b"slot_b" in sub or sub.startswith(b"b\x00"):
-                        return "b"
-                    if b"_a" in sub or b"slot_a" in sub or sub.startswith(b"a\x00"):
-                        return "a"
-                    magic = unpack("<I", data[0x800:0x804])[0]
-                    if magic == 0x42435042:
-                        prio0 = data[0x806]
-                        prio1 = data[0x809]
-                        if prio1 > prio0:
-                            return "b"
-                        return "a"
+                slot = parse_active_slot_from_misc(data)
+                if slot:
+                    return slot
         except Exception as e:
             self.log("debug", f"Could not detect active slot from partition: {e}")
         return "a"
+
+    def change_active_slot(self, target_slot: Optional[str] = None) -> Optional[str]:
+        if not (self.is_connected and self.mtk and self.mtk.daloader):
+            self.log("error", "Device is not connected in PreLoader/DA mode.")
+            return None
+
+        self._cancel_requested = False
+        daxflash = getattr(self.mtk.daloader.da, "daxflash", self.mtk.daloader.da)
+        if not daxflash or not hasattr(daxflash, "set_rsc_info"):
+            self.log("error", "DA handler does not support SET_RSC_INFO (0x2000d).")
+            return None
+
+        target = self._find_bootctrl_partition()
+        if not target:
+            self.log("error", "Neither 'misc' nor 'para' partition found in GPT table.")
+            return None
+        if target.size_bytes < 4096:
+            self.log("error", f"Partition [{target.name}] is too small ({target.size_bytes} bytes).")
+            return None
+
+        try:
+            if self.progress_callback:
+                self.progress_callback(15, 100, f"Reading boot control metadata from [{target.name}]...")
+            self.log("info", f"Reading boot control metadata from [{target.name}]...")
+
+            orig_raw = self.mtk.daloader.readflash(
+                addr=target.offset_bytes,
+                length=4096,
+                filename="",
+                parttype="user",
+                display=False,
+            )
+            if not orig_raw or len(orig_raw) < 4096:
+                got_len = len(orig_raw) if orig_raw else 0
+                self.log("error", f"Failed to read 4096 bytes from [{target.name}] (got {got_len}).")
+                return None
+            orig_data = bytes(orig_raw)
+
+            current_slot = parse_active_slot_from_misc(orig_data) or self.device_info.active_slot or "a"
+            if target_slot is None or not str(target_slot).strip():
+                new_slot = "b" if current_slot == "a" else "a"
+            else:
+                norm = str(target_slot).strip().lstrip("_").lower()
+                if norm not in ("a", "b"):
+                    self.log("error", f"Invalid target boot slot: {target_slot!r}")
+                    return None
+                new_slot = norm
+
+            if not any(
+                p.name.lower() in (f"boot_{new_slot}", f"lk_{new_slot}")
+                for p in (self.device_info.partitions or [])
+            ):
+                self.log("error", f"Target slot partitions (boot_{new_slot}/lk_{new_slot}) not found in GPT table.")
+                return None
+
+            new_chunk = build_switched_bootctrl_chunk(orig_data, new_slot)
+
+            if self.progress_callback:
+                self.progress_callback(50, 100, f"Updating active boot slot (_{current_slot} -> _{new_slot})...")
+            self.log("info", f"Writing updated boot_control (_{current_slot} -> _{new_slot}) to [{target.name}+0x{BOOTCTRL_OFFSET:x}] via DA SET_RSC_INFO...")
+
+            if not daxflash.set_rsc_info(target.name, BOOTCTRL_OFFSET, new_chunk):
+                self.log("error", f"DA SET_RSC_INFO failed while updating [{target.name}].")
+                return None
+
+            if self.progress_callback:
+                self.progress_callback(80, 100, f"Verifying boot control metadata in [{target.name}]...")
+            verify_raw = self.mtk.daloader.readflash(
+                addr=target.offset_bytes,
+                length=4096,
+                filename="",
+                parttype="user",
+                display=False,
+            )
+            if not verify_raw or len(verify_raw) < 4096:
+                self.log("error", f"Readback verification failed: could not read 4096 bytes from [{target.name}].")
+                return None
+            verify_data = bytes(verify_raw)
+
+            if verify_data[BOOTCTRL_OFFSET:BOOTCTRL_OFFSET + RSC_WRITE_SIZE] != new_chunk:
+                self.log("error", "Readback verification failed: boot control chunk mismatch after SET_RSC_INFO.")
+                return None
+            if (
+                verify_data[:BOOTCTRL_OFFSET] != orig_data[:BOOTCTRL_OFFSET]
+                or verify_data[BOOTCTRL_OFFSET + RSC_WRITE_SIZE:4096] != orig_data[BOOTCTRL_OFFSET + RSC_WRITE_SIZE:4096]
+            ):
+                self.log("error", f"Readback verification failed: surrounding data in [{target.name}] was altered.")
+                return None
+            if parse_active_slot_from_misc(verify_data) != new_slot:
+                self.log("error", f"Readback verification failed: parsed slot did not match _{new_slot}.")
+                return None
+
+            self.device_info.active_slot = new_slot
+            self._sync_partition_active_slots(new_slot)
+            self.log(
+                "success",
+                f"Active boot slot changed from [_{current_slot}] to [_{new_slot}] and verified! "
+                f"PreLoader will automatically sync the UFS boot partition on the next reboot."
+            )
+            if self.progress_callback:
+                self.progress_callback(100, 100, f"Active boot slot changed to _{new_slot}")
+            return new_slot
+        except Exception as e:
+            self.log("error", f"Failed to change boot slot: {e}")
+            return None
 
     def read_partition(self, part_name: str, out_filepath: str) -> bool:
         if not self.is_connected or not self.mtk or not self.mtk.daloader:

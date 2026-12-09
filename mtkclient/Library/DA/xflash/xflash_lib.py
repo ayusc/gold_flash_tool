@@ -228,6 +228,20 @@ class DAXFlash(metaclass=LogBase):
         param = pack("<I", option)
         return self.send_devctrl(self.cmd.SET_BATTERY_OPT, param)
 
+    def set_rsc_info(self, partname: str, offset: int, data: bytes) -> bool:
+        if not partname:
+            self.error("Invalid empty partition name for SET_RSC_INFO")
+            return False
+        name_bytes = partname.encode("ascii", errors="strict")
+        if len(name_bytes) >= 64:
+            self.error(f"Partition name too long for SET_RSC_INFO: {partname}")
+            return False
+        if offset < 0 or len(data) != 0x100:
+            self.error(f"Invalid SET_RSC_INFO args: offset={offset}, len={len(data)} (expected 256)")
+            return False
+        payload = pack("<Q64s256s", offset, name_bytes, data)
+        return bool(self.send_devctrl(self.cmd.SET_RSC_INFO, payload))
+
     def send_emi(self, emi):
         if self.xsend(self.cmd.INIT_EXT_RAM):
             status = self.status()
