@@ -73,7 +73,6 @@ class PartitionTableWidget(QWidget):
         self.table.setColumnWidth(3, 128)
         self.table.setColumnWidth(4, 92)
         self.table.setColumnWidth(5, 112)
-        self.table.setColumnWidth(7, 78)
 
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
@@ -135,6 +134,7 @@ class PartitionTableWidget(QWidget):
         self._filter_table("")
 
     def load_partitions(self, partitions: List[PartitionInfo]):
+        browse_column_width = 78
         with QSignalBlocker(self.table):
             self.partitions = partitions
             self.table.setRowCount(len(partitions))
@@ -211,6 +211,9 @@ class PartitionTableWidget(QWidget):
                 """)
                 btn_select.clicked.connect(lambda _, r=row, p=part: self._on_select_image_for_row(r, p))
                 self.table.setCellWidget(row, 7, btn_select)
+                # The table style insets cell widgets by 10 px on each side.
+                browse_column_width = max(browse_column_width, btn_select.sizeHint().width() + 20)
+            self.table.setColumnWidth(7, browse_column_width)
         self._filter_table(self.search_edit.text())
 
     def _on_select_image_for_row(self, row: int, part: PartitionInfo):
