@@ -215,25 +215,6 @@ QPushButton.PrimaryButton:disabled {{
 }}
 
 /* Danger Button */
-QPushButton.DangerButton {{
-    background-color: transparent;
-    color: {M3_PALETTE["text_primary"]};
-    border: 1px solid #666666;
-    border-radius: 8px;
-    font-weight: 600;
-}}
-
-QPushButton.DangerButton:disabled {{
-    background: {M3_PALETTE["surface_card"]};
-    color: {M3_PALETTE["text_tertiary"]};
-    border-color: {M3_PALETTE["outline"]};
-}}
-
-QPushButton.DangerButton:hover:enabled {{
-    background-color: #292929;
-    border-color: {M3_PALETTE["outline_light"]};
-}}
-
 QCheckBox {{
     border: 1px solid transparent;
     border-radius: 4px;
