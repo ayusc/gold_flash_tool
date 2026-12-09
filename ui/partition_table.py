@@ -262,17 +262,10 @@ class PartitionTableWidget(QWidget):
                 matched_path = scatter_dict.get(pname) or scatter_dict.get(pname_base)
                 if matched_path and os.path.exists(matched_path):
                     self.set_partition_image(pname, matched_path, row=row)
-                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                    chk_item.setCheckState(Qt.Checked)
-                elif pname in scatter_dict or pname_base in scatter_dict:
-                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                    chk_item.setCheckState(Qt.Checked)
-                elif pname == "frp":
-                    chk_item.setCheckState(Qt.Unchecked)
-                    chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                else:
-                    chk_item.setCheckState(Qt.Unchecked)
-                    chk_item.setFlags(Qt.NoItemFlags)
+                # Scatter entries preselect rows without restricting manual selection.
+                chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                matched = pname in scatter_dict or pname_base in scatter_dict
+                chk_item.setCheckState(Qt.Checked if matched else Qt.Unchecked)
         self._update_summary()
 
     def reset_scatter_mapping(self):
