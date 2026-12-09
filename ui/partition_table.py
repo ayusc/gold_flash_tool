@@ -59,7 +59,7 @@ class PartitionTableWidget(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
@@ -68,7 +68,6 @@ class PartitionTableWidget(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Fixed)
 
         self.table.setColumnWidth(0, 34)
-        self.table.setColumnWidth(1, 38)
         self.table.setColumnWidth(2, 144)
         self.table.setColumnWidth(3, 128)
         self.table.setColumnWidth(4, 92)
