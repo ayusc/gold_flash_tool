@@ -531,20 +531,21 @@ class MainWindow(QMainWindow):
         action_bar = QHBoxLayout()
         action_bar.setSpacing(12)
 
-        self.lbl_active_slot = QLabel("Active slot: —")
+        slot_label = QLabel("Active slot:")
+        slot_label.setProperty("class", "Muted")
+        slot_indicator = QHBoxLayout()
+        slot_indicator.setSpacing(8)
+        slot_indicator.addWidget(slot_label)
+
+        self.lbl_active_slot = QLabel("...")
+        self.lbl_active_slot.setObjectName("ActiveSlotBadge")
+        self.lbl_active_slot.setAccessibleName("Active Android boot slot")
+        self.lbl_active_slot.setAlignment(Qt.AlignCenter)
+        self.lbl_active_slot.setFixedSize(28, 28)
+        self.lbl_active_slot.setEnabled(False)
         self.lbl_active_slot.setToolTip("Currently detected active Android boot slot on device")
-        self.lbl_active_slot.setStyleSheet("""
-            QLabel {
-                color: #B8B8B8;
-                font-weight: 600;
-                font-size: 13px;
-                padding: 4px 12px;
-                background: #181818;
-                border: 1px solid #303030;
-                border-radius: 6px;
-            }
-        """)
-        action_bar.addWidget(self.lbl_active_slot)
+        slot_indicator.addWidget(self.lbl_active_slot)
+        action_bar.addLayout(slot_indicator)
 
         self.chk_flash_both_slots = QCheckBox("Flash both slots")
         self.chk_flash_both_slots.setToolTip("Flashes selected images into both slot A and slot B simultaneously")
@@ -753,7 +754,8 @@ class MainWindow(QMainWindow):
             self.app_sub.setText(f"Redmi Note 13 5G / 13R Pro / POCO X6 Neo ({chip_name})")
             self.status_badge.set_connected("CONNECTED")
             active_slot = getattr(self.engine.device_info, "active_slot", "a")
-            self.lbl_active_slot.setText(f"Active slot: {active_slot}")
+            self.lbl_active_slot.setText(active_slot)
+            self.lbl_active_slot.setEnabled(True)
             if self.scatter_info and len(self.scatter_info.downloadable_partitions) > 0:
                 self.btn_flash_firmware.setEnabled(not worker_busy)
         else:
@@ -763,7 +765,8 @@ class MainWindow(QMainWindow):
             self.reboot_actions.setEnabled(False)
             self.app_sub.setText("Redmi Note 13 5G / 13R Pro / POCO X6 Neo")
             self.status_badge.set_idle("IDLE")
-            self.lbl_active_slot.setText("Active slot: —")
+            self.lbl_active_slot.setText("—")
+            self.lbl_active_slot.setEnabled(False)
             self.btn_flash_firmware.setEnabled(False)
         self._update_firmware_summary()
 
