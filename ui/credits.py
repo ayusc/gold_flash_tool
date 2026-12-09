@@ -1,8 +1,9 @@
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from ui.material3_theme import M3_PALETTE
 from ui.widgets import M3Card
 
 
@@ -14,12 +15,51 @@ CONTRIBUTORS = (
 )
 
 
+class ContributorAvatar(QWidget):
+    def __init__(self, name: str):
+        super().__init__()
+        self.initial = name[0].upper()
+        self.image = QPixmap()
+        self.setFixedSize(54, 54)
+        self.setAccessibleName(f"{name}'s GitHub avatar")
+
+    def set_image(self, image: QPixmap):
+        self.image = image
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(M3_PALETTE["outline_light"])))
+
+        if self.image.isNull():
+            painter.setBrush(QColor(M3_PALETTE["surface_highest"]))
+        else:
+            # Cover the square from the center, including when the source is rectangular.
+            scale = max(rect.width() / self.image.width(), rect.height() / self.image.height())
+            x = rect.center().x() - self.image.width() * scale / 2
+            y = rect.center().y() - self.image.height() * scale / 2
+            brush = QBrush(self.image)
+            brush.setTransform(QTransform.fromTranslate(x, y).scale(scale, scale))
+            painter.setBrush(brush)
+
+        painter.drawRoundedRect(rect, 10, 10)
+        if self.image.isNull():
+            font = painter.font()
+            font.setPixelSize(19)
+            font.setWeight(QFont.Bold)
+            painter.setFont(font)
+            painter.setPen(QColor(M3_PALETTE["text_primary"]))
+            painter.drawText(rect, Qt.AlignCenter, self.initial)
+
+
 class CreditsPage(QWidget):
     def __init__(self):
         super().__init__()
         self.network = QNetworkAccessManager(self)
         self.avatars = {}
-        self.avatars_requested = False
+        self.pending_avatars = set()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 22)
@@ -34,11 +74,7 @@ class CreditsPage(QWidget):
             row = QHBoxLayout()
             row.setSpacing(14)
 
-            avatar = QLabel(name[0].upper())
-            avatar.setObjectName("ContributorAvatar")
-            avatar.setAlignment(Qt.AlignCenter)
-            avatar.setFixedSize(54, 54)
-            avatar.setAccessibleName(f"{name}'s GitHub avatar")
+            avatar = ContributorAvatar(name)
             self.avatars[handle] = avatar
             row.addWidget(avatar)
 
@@ -68,18 +104,26 @@ class CreditsPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self.avatars_requested:
-            return
-        self.avatars_requested = True
         for handle, avatar in self.avatars.items():
-            request = QNetworkRequest(QUrl(f"https://github.com/{handle}.png?size=128"))
-            request.setTransferTimeout(8000)
-            reply = self.network.get(request)
-            reply.finished.connect(lambda response=reply, label=avatar: self._set_avatar(response, label))
+            if avatar.image.isNull() and handle not in self.pending_avatars:
+                self._request_avatar(handle, retry=True)
 
-    def _set_avatar(self, reply: QNetworkReply, label: QLabel):
+    def _request_avatar(self, handle: str, retry: bool):
+        self.pending_avatars.add(handle)
+        request = QNetworkRequest(QUrl(f"https://github.com/{handle}.png?size=128"))
+        request.setTransferTimeout(8000)
+        reply = self.network.get(request)
+        reply.finished.connect(lambda: self._set_avatar(handle, reply, retry))
+
+    def _set_avatar(self, handle: str, reply: QNetworkReply, retry: bool):
+        image = QPixmap()
         if reply.error() == QNetworkReply.NetworkError.NoError:
-            pixmap = QPixmap()
-            if pixmap.loadFromData(reply.readAll()):
-                label.setPixmap(pixmap.scaled(50, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            image.loadFromData(reply.readAll())
         reply.deleteLater()
+
+        if not image.isNull():
+            self.avatars[handle].set_image(image)
+        elif retry:
+            QTimer.singleShot(1000, self, lambda: self._request_avatar(handle, retry=False))
+            return
+        self.pending_avatars.discard(handle)
