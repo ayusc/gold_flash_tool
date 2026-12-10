@@ -170,8 +170,10 @@ class DAconfig(metaclass=LogBase):
                 with open(preloader, "rb") as rf:
                     data = rf.read()
             else:
-                self.error(f"Preloader : {preloader} doesn't exist. Aborting.")
-                exit(1)
+                self.error(f"Preloader : {preloader} doesn't exist.")
+                self.emiver = 0
+                self.emi = None
+                return bytearray()
         try:
             self.emiver, self.emi = self.m_extract_emi(data)
         except Exception:
@@ -217,6 +219,13 @@ class DAconfig(metaclass=LogBase):
             self.error(f"Couldn't open loader: {loader}. Reason: {str(e)}")
         return False
 
+    def _pick_matching_da(self, loaders):
+        for loader in loaders:
+            if loader.hw_version <= self.config.hwver or self.config.hwver == 0:
+                if loader.sw_version <= self.config.swver or self.config.swver == 0:
+                    return loader
+        return loaders[0] if loaders else None
+
     def setup(self):
         dacode = self.config.chipconfig.dacode
         try:
@@ -225,13 +234,26 @@ class DAconfig(metaclass=LogBase):
         except Exception:
             gold_da = os.path.join(self.pathconfig.get_loader_path(), "MTK_AllInOne_DA_mt6833_gold.bin")
 
-        if (self.config.hwcode in [0x989, 0x8a00] or dacode == 0x6833) and gold_da and os.path.exists(gold_da):
-            self.info(f"Target is MT6833/gold: Forcing device DA loader {gold_da}")
-            gold_setup = {}
-            self.parse_da_loader(gold_da, gold_setup)
-            if 0x6833 in gold_setup:
-                self.da_loader = gold_setup[0x6833][0]
-                self.loader = gold_da
+        has_custom_da = bool(self.loader and os.path.exists(self.loader))
+        preferred_da = self.loader if has_custom_da else gold_da
+
+        if (self.config.hwcode in [0x989, 0x8a00] or dacode == 0x6833) and preferred_da and os.path.exists(preferred_da):
+            is_custom = has_custom_da and (
+                not gold_da or os.path.abspath(preferred_da) != os.path.abspath(gold_da)
+            )
+            label = "Custom DA loader" if is_custom else "device DA loader"
+            self.info(f"Target is MT6833/gold: Using {label} {preferred_da}")
+            preferred_setup = {}
+            self.parse_da_loader(preferred_da, preferred_setup)
+            match = None
+            for code in (dacode, 0x6833, self.config.hwcode):
+                if code and code in preferred_setup:
+                    match = self._pick_matching_da(preferred_setup[code])
+                    if match is not None:
+                        break
+            if match is not None:
+                self.da_loader = match
+                self.loader = preferred_da
                 self.mtk.daloader.daconfig.da_loader = self.da_loader
                 self.mtk.daloader.daconfig.loader = self.loader
                 return self.da_loader

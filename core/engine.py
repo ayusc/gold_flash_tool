@@ -152,12 +152,32 @@ class GoldEngine:
 
         self.mtk = None
         self.da_handler = None
+        self.custom_da_path: Optional[str] = None
+        self.custom_preloader_path: Optional[str] = None
         self.log_callback: Optional[Callable[[str, str], None]] = None
         self.progress_callback: Optional[Callable[[int, int, str], None]] = None
         self._active_task_total_bytes = 0
         self._current_partition_name = ""
         self._current_partition_index = 0
         self._total_partitions = 0
+
+    def set_custom_da(self, path: Optional[str]):
+        cleaned = (path or "").strip()
+        self.custom_da_path = cleaned or None
+
+    def set_custom_preloader(self, path: Optional[str]):
+        cleaned = (path or "").strip()
+        self.custom_preloader_path = cleaned or None
+
+    def get_effective_da_path(self) -> str:
+        if self.custom_da_path:
+            return self.custom_da_path
+        return resolve_gold_da()
+
+    def get_effective_preloader_path(self) -> str:
+        if self.custom_preloader_path:
+            return self.custom_preloader_path
+        return resolve_gold_preloader()
 
     def log(self, level: str, message: str):
         if self.log_callback:
@@ -188,18 +208,27 @@ class GoldEngine:
     def connect(self) -> bool:
         self._cancel_requested = False
 
-        gold_da = resolve_gold_da()
-        gold_pl = resolve_gold_preloader()
+        if self.custom_da_path and not os.path.exists(self.custom_da_path):
+            self.log("error", f"Custom DA file not found: {self.custom_da_path}")
+            return False
+        if self.custom_preloader_path and not os.path.exists(self.custom_preloader_path):
+            self.log("error", f"Custom Preloader file not found: {self.custom_preloader_path}")
+            return False
+
+        da_path = self.get_effective_da_path()
+        pl_path = self.get_effective_preloader_path()
+        da_source = "Custom" if self.custom_da_path else "Built-in"
+        pl_source = "Custom" if self.custom_preloader_path else "Built-in"
 
         self.log("info", "Starting device connection...")
         self.log("info", "Target: Xiaomi Redmi Note 13 5G / 13R Pro / Poco X6 Neo (gold / iron • Dimensity 6080)")
-        self.log("info", f"DA file: {os.path.basename(gold_da)}")
-        self.log("info", f"Preloader file: {os.path.basename(gold_pl)}")
-        self.log("info", "Waiting for MediaTek PreLoader USB VCOM port...")
-        self.log("info", "HINT: Power off phone completely, then plug USB cable in WITHOUT pressing any buttons.")
+        self.log("info", f"DA file: {os.path.basename(da_path)} ({da_source})")
+        self.log("info", f"Preloader file: {os.path.basename(pl_path)} ({pl_source})")
+        self.log("info", "Waiting for MediaTek PreLoader / BROM USB port...")
+        self.log("info", "HINT: Power off phone completely, then plug USB cable in without pressing buttons (or hold buttons for BROM).")
 
         if self.progress_callback:
-            self.progress_callback(0, 100, "Waiting for MediaTek PreLoader USB VCOM... Plug USB now")
+            self.progress_callback(0, 100, "Waiting for MediaTek PreLoader / BROM USB... Plug USB now")
 
         try:
             from mtkclient.config.mtk_config import MtkConfig
@@ -252,10 +281,10 @@ class GoldEngine:
 
             config.guiprogress = ProgressProxy(self)
 
-            config.loader = gold_da
-            config.preloader_filename = gold_pl
-            if os.path.exists(gold_pl):
-                with open(gold_pl, "rb") as f:
+            config.loader = da_path
+            config.preloader_filename = pl_path
+            if pl_path and os.path.exists(pl_path):
+                with open(pl_path, "rb") as f:
                     config.preloader = f.read()
 
             self.mtk = Mtk(config=config, loglevel=logging.INFO)
@@ -283,10 +312,10 @@ class GoldEngine:
                     if self.mtk.port.wait_for_device(max_attempts=1, wait=False, prefer_serial=prefer_serial):
                         if getattr(self.mtk.port.cdc, "connected", False):
                             if self.progress_callback:
-                                self.progress_callback(10, 100, "PreLoader port detected! Initializing USB link...")
-                            self.log("info", "PreLoader port detected! Running handshake...")
+                                self.progress_callback(10, 100, "USB port detected! Initializing link...")
+                            self.log("info", "MediaTek USB port detected! Running handshake...")
                             if self.progress_callback:
-                                self.progress_callback(20, 100, "PreLoader port detected! Running handshake...")
+                                self.progress_callback(20, 100, "MediaTek USB port detected! Running handshake...")
                             if self.mtk.preloader.init(maxtries=1):
                                 hwcode = getattr(self.mtk.config, "hwcode", 0)
                                 hw_sub = getattr(self.mtk.config, "hw_sub_code", 0)
@@ -309,10 +338,10 @@ class GoldEngine:
                                     return False
                                 connected_device = True
                                 if self.progress_callback:
-                                    self.progress_callback(30, 100, "PreLoader handshake accepted! Reading SoC info...")
+                                    self.progress_callback(30, 100, "Handshake accepted! Reading SoC info...")
                                 break
                             else:
-                                self.log("warning", "Handshake timed out; waiting for PreLoader port...")
+                                self.log("warning", "Handshake timed out; waiting for USB port...")
                                 if sys.platform.startswith("win32") or sys.platform.startswith("darwin"):
                                     prefer_serial = not prefer_serial
                                 try:
@@ -336,9 +365,15 @@ class GoldEngine:
                     pass
                 return False
 
-            self.log("success", "MediaTek PreLoader USB VCOM Port Detected!")
+            is_brom = bool(getattr(self.mtk.config, "is_brom", False))
+            if is_brom:
+                self.log("success", "MediaTek BROM USB Port Detected!")
+                self.device_info.connection_mode = "BROM USB / XFlash DA"
+            else:
+                self.log("success", "MediaTek PreLoader USB VCOM Port Detected!")
+                self.device_info.connection_mode = "PreLoader USB / XFlash DA"
 
-            port_name = getattr(self.mtk.port.cdc, "port", "MediaTek PreLoader USB VCOM")
+            port_name = getattr(self.mtk.port.cdc, "port", "MediaTek USB VCOM")
             self.device_info.connected = True
             self.device_info.port = str(port_name)
             self.device_info.cpu = "Dimensity 6080"
@@ -919,9 +954,9 @@ class GoldEngine:
             return False
 
     def _flash_preloader_both_slots(self) -> bool:
-        gold_pl = resolve_gold_preloader()
-        if not gold_pl or not os.path.exists(gold_pl):
-            self.log("error", f"Bundled preloader binary not found: {gold_pl}")
+        pl_path = self.get_effective_preloader_path()
+        if not pl_path or not os.path.exists(pl_path):
+            self.log("error", f"Preloader binary not found: {pl_path}")
             return False
 
         part_names = {p.name.lower() for p in self.device_info.partitions}
@@ -930,7 +965,7 @@ class GoldEngine:
             slots = ["preloader"] if "preloader" in part_names else ["preloader_a", "preloader_b"]
 
         for slot in slots:
-            if not self.write_partition(slot, gold_pl):
+            if not self.write_partition(slot, pl_path):
                 self.log("error", f"Failed to flash Preloader to [{slot}]!")
                 return False
         self.log("success", f"Preloader flashed successfully to {', '.join(slots)}.")

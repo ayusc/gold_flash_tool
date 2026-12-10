@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QStackedWidget, QFileDialog, QMessageBox, QProgressBar, QFrame, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox,
-    QDialog, QApplication, QScrollArea, QStyle
+    QDialog, QApplication, QScrollArea, QStyle, QSizePolicy
 )
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSignalBlocker
 from PySide6.QtGui import QIcon, QColor, QKeySequence, QShortcut, QPixmap
@@ -20,7 +20,7 @@ from core.version import APP_VERSION
 from core.scatter_parser import parse_scatter_file, ScatterInfo, ScatterPartition
 from core.updater import get_update_paths, apply_and_relaunch
 from ui.material3_theme import MATERIAL3_STYLE, M3_PALETTE
-from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, SelectionHeader, monochrome_pixmap
+from ui.widgets import StatusBadge, M3Card, InfoRow, ActionCard, LogTerminal, SelectionHeader, monochrome_icon, monochrome_pixmap
 from ui.credits import CreditsPage
 from ui.partition_table import PartitionTableWidget
 from ui.update_dialogs import UpdateCheckThread, UpdateAvailableDialog, UpdateDownloadDialog
@@ -300,24 +300,129 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(row)
         self.navigation.setFocus(Qt.ShortcutFocusReason)
 
-    def _build_dashboard_tab(self) -> QWidget:
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    def _build_custom_loader_picker(
+        self,
+        label_text: str,
+        placeholder: str,
+        on_select,
+        on_clear,
+        clear_tooltip: str,
+    ):
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        col.setContentsMargins(0, 0, 0, 0)
 
+        lbl = QLabel(label_text)
+        lbl.setStyleSheet(
+            f"color: {M3_PALETTE['text_secondary']}; font-size: 11px; font-weight: 600; border: none; background: transparent;"
+        )
+        col.addWidget(lbl)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.setContentsMargins(0, 0, 0, 0)
+
+        edit = QLineEdit()
+        edit.setReadOnly(True)
+        edit.setAccessibleName(label_text)
+        edit.setPlaceholderText(placeholder)
+        edit.setFixedHeight(32)
+        edit.setStyleSheet(
+            f"background-color: {M3_PALETTE['surface_high']}; color: {M3_PALETTE['text_primary']}; "
+            f"border: 1px solid {M3_PALETTE['outline']}; border-radius: 7px; padding: 4px 10px; font-size: 12px;"
+        )
+        row.addWidget(edit, stretch=1)
+
+        btn_clear = QPushButton("×")
+        btn_clear.setFixedSize(28, 32)
+        btn_clear.setToolTip(clear_tooltip)
+        btn_clear.setAccessibleName(clear_tooltip)
+        btn_clear.setStyleSheet("padding: 0px; font-size: 14px; font-weight: 700;")
+        btn_clear.setVisible(False)
+        btn_clear.clicked.connect(on_clear)
+        row.addWidget(btn_clear)
+
+        btn_select = QPushButton("Select")
+        btn_select.setFixedHeight(32)
+        btn_select.setAccessibleName(f"Select {label_text}")
+        btn_select.setStyleSheet("padding: 4px 14px; font-size: 12px;")
+        btn_select.clicked.connect(on_select)
+        row.addWidget(btn_select)
+
+        col.addLayout(row)
+        return col, edit, btn_clear, btn_select
+
+    def _make_device_action_card(
+        self,
+        icon_pixmap: QPixmap,
+        title_text: str,
+        desc_widget: QLabel,
+        buttons: list,
+        button_container: Optional[QWidget] = None,
+    ) -> M3Card:
+        card = M3Card()
+        card.layout.setContentsMargins(14, 10, 14, 10)
+        card.layout.setSpacing(8)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(28, 28)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet("border: none; background: transparent;")
+        if not icon_pixmap.isNull():
+            icon_lbl.setPixmap(icon_pixmap)
+        else:
+            icon_lbl.setText("⚡")
+            icon_lbl.setStyleSheet("font-size: 18px; border: none; background: transparent;")
+        top.addWidget(icon_lbl)
+
+        txt = QVBoxLayout()
+        txt.setSpacing(2)
+        txt.setContentsMargins(0, 0, 0, 0)
+        t_lbl = QLabel(title_text)
+        t_lbl.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {M3_PALETTE['text_primary']}; border: none; background: transparent;"
+        )
+        desc_widget.setStyleSheet(
+            f"font-size: 11px; color: {M3_PALETTE['text_secondary']}; border: none; background: transparent;"
+        )
+        desc_widget.setWordWrap(True)
+        txt.addWidget(t_lbl)
+        txt.addWidget(desc_widget)
+        top.addLayout(txt, stretch=1)
+        card.add_layout(top)
+
+        btn_target = button_container if button_container is not None else QWidget()
+        btn_row = QHBoxLayout(btn_target)
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.setSpacing(8)
+        for btn in buttons:
+            btn.setFixedHeight(34)
+            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            btn.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+            btn_row.addWidget(btn)
+        card.add_widget(btn_target)
+        return card
+
+    def _build_dashboard_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(16)
+        layout.setContentsMargins(20, 14, 20, 12)
+        layout.setSpacing(12)
 
+        # Band 1: PRELOADER USB / Device connection + Custom Preloader & Custom DA pickers
         connection = M3Card()
         connection.setProperty("class", "ConnectionCard")
+        connection.layout.setContentsMargins(18, 12, 18, 12)
+        connection.layout.setSpacing(10)
+
         content = QHBoxLayout()
-        content.setSpacing(24)
+        content.setSpacing(20)
 
         intro = QVBoxLayout()
-        intro.setSpacing(8)
+        intro.setSpacing(4)
         mode = QLabel("PRELOADER USB")
         mode.setObjectName("ConnectionMode")
         intro.addWidget(mode)
@@ -328,134 +433,161 @@ class MainWindow(QMainWindow):
 
         hint = QLabel("Power off the phone, select Connect phone, then plug in the USB cable without holding any buttons.")
         hint.setWordWrap(True)
-        hint.setProperty("class", "Muted")
+        hint.setStyleSheet(f"color: {M3_PALETTE['text_secondary']}; font-size: 12px;")
         intro.addWidget(hint)
         content.addLayout(intro, stretch=1)
 
         actions = QVBoxLayout()
-        actions.setSpacing(8)
+        actions.setSpacing(6)
         self.btn_connect = QPushButton("Connect phone")
         self.btn_connect.setProperty("class", "PrimaryButton")
-        self.btn_connect.setFixedHeight(42)
+        self.btn_connect.setFixedHeight(38)
+        self.btn_connect.setMinimumWidth(160)
         self.btn_connect.clicked.connect(self._start_connection)
         actions.addWidget(self.btn_connect)
 
         self.btn_abort = QPushButton("Disconnect phone")
         self.btn_abort.setEnabled(False)
+        self.btn_abort.setFixedHeight(34)
+        self.btn_abort.setMinimumWidth(160)
         self.btn_abort.clicked.connect(self._abort_operation)
         actions.addWidget(self.btn_abort)
-
         content.addLayout(actions)
 
         connection.add_layout(content)
+
+        divider = QFrame()
+        divider.setFrameShape(QFrame.HLine)
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background-color: #262626; border: none;")
+        connection.add_widget(divider)
+
+        pickers = QHBoxLayout()
+        pickers.setSpacing(14)
+
+        pl_col, self.edit_custom_preloader, self.btn_clear_preloader, self.btn_select_preloader = self._build_custom_loader_picker(
+            "Custom Preloader",
+            "Default (built-in)",
+            self._select_custom_preloader,
+            self._clear_custom_preloader,
+            "Reset to built-in Preloader",
+        )
+        pickers.addLayout(pl_col, stretch=1)
+
+        da_col, self.edit_custom_da, self.btn_clear_da, self.btn_select_da = self._build_custom_loader_picker(
+            "Custom DA",
+            "Default (built-in)",
+            self._select_custom_da,
+            self._clear_custom_da,
+            "Reset to built-in DA",
+        )
+        pickers.addLayout(da_col, stretch=1)
+
+        connection.add_layout(pickers)
         layout.addWidget(connection)
 
-        reboot_card = M3Card()
-        reboot_card.layout.setContentsMargins(20, 12, 20, 12)
-        reboot_row = QHBoxLayout()
-        reboot_row.setSpacing(16)
+        # Band 2: Horizontal 3-card action strip
+        strip = QHBoxLayout()
+        strip.setSpacing(12)
 
-        reboot_icon = QLabel()
-        reboot_icon.setFixedSize(36, 36)
-        reboot_icon.setAlignment(Qt.AlignCenter)
         reload_icon = self.style().standardIcon(QStyle.SP_BrowserReload)
-        reboot_icon.setPixmap(monochrome_pixmap(reload_icon.pixmap(32, 32).toImage()))
-        reboot_row.addWidget(reboot_icon)
-
-        reboot_info = QVBoxLayout()
-        reboot_info.setSpacing(4)
-        reboot_title = QLabel("Reboot phone")
-        reboot_title.setProperty("class", "SectionTitle")
-        reboot_info.addWidget(reboot_title)
-
+        reload_pm = monochrome_pixmap(reload_icon.pixmap(24, 24).toImage()).scaled(
+            22, 22, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
         self.reboot_hint = QLabel("Connect a phone to choose where it boots.")
-        self.reboot_hint.setProperty("class", "Muted")
-        self.reboot_hint.setWordWrap(True)
-        reboot_info.addWidget(self.reboot_hint)
-        reboot_row.addLayout(reboot_info, stretch=1)
-
         self.reboot_actions = QWidget()
-        reboot_buttons = QHBoxLayout(self.reboot_actions)
-        reboot_buttons.setContentsMargins(0, 0, 0, 0)
-        reboot_buttons.setSpacing(8)
-
-        reboot_system = QPushButton("Reboot to System")
+        reboot_system = QPushButton("System")
         reboot_system.clicked.connect(lambda: self._start_reboot("system", "System"))
-        reboot_buttons.addWidget(reboot_system)
-
-        reboot_fastboot = QPushButton("Reboot to Fastboot")
+        reboot_fastboot = QPushButton("Fastboot")
         reboot_fastboot.clicked.connect(lambda: self._start_reboot("fastboot", "Fastboot"))
-        reboot_buttons.addWidget(reboot_fastboot)
-
         self.reboot_actions.setEnabled(False)
-        reboot_row.addWidget(self.reboot_actions)
-        reboot_card.add_layout(reboot_row)
-        layout.addWidget(reboot_card)
+        card_reboot = self._make_device_action_card(
+            reload_pm,
+            "Reboot phone",
+            self.reboot_hint,
+            [reboot_system, reboot_fastboot],
+            button_container=self.reboot_actions,
+        )
+        strip.addWidget(card_reboot, stretch=4)
 
-        card_slot = ActionCard(
-            "icon_slot.png",
+        slot_pm = monochrome_icon("icon_slot.png")
+        if not slot_pm.isNull():
+            slot_pm = slot_pm.scaled(22, 22, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        btn_slot = QPushButton("Switch boot slot")
+        btn_slot.clicked.connect(self._quick_change_slot)
+        card_slot = self._make_device_action_card(
+            slot_pm,
             "Switch boot slot",
-            "Switch the active boot slot between A and B.",
-            button_text="Switch boot slot",
-            parent=self
+            QLabel("Switch active slot (A / B)."),
+            [btn_slot],
         )
-        card_slot.clicked.connect(self._quick_change_slot)
-        layout.addWidget(card_slot)
+        strip.addWidget(card_slot, stretch=3)
 
-        card_wipe = ActionCard(
-            "icon_trash.png",
+        trash_pm = monochrome_icon("icon_trash.png")
+        if not trash_pm.isNull():
+            trash_pm = trash_pm.scaled(22, 22, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        btn_wipe = QPushButton("Factory reset")
+        btn_wipe.clicked.connect(self._quick_format_userdata)
+        card_wipe = self._make_device_action_card(
+            trash_pm,
             "Factory reset",
-            "Erase userdata, metadata, and cache.",
-            button_text="Factory reset",
-            parent=self
+            QLabel("Erase userdata, metadata & cache."),
+            [btn_wipe],
         )
-        card_wipe.clicked.connect(self._quick_format_userdata)
-        layout.addWidget(card_wipe)
+        strip.addWidget(card_wipe, stretch=3)
 
+        layout.addLayout(strip)
+
+        # Band 3: Hardware & Storage details (auto-expanding, non-scrolling)
         details = QHBoxLayout()
-        details.setSpacing(16)
-        self.hw_card = M3Card("Hardware")
-        self.row_cpu = InfoRow("CPU Type", "-")
-        self.row_hwcode = InfoRow("HW Code / Subcode", "-")
-        self.row_hwver = InfoRow("HW Version / SW Version", "-")
-        self.row_sec = InfoRow("Security Config", "-")
-        self.row_sla = InfoRow("SoC ID", "-")
-        self.row_protocol = InfoRow("Connection Protocol", "-")
+        details.setSpacing(12)
 
-        self.hw_card.add_widget(self.row_cpu)
-        self.hw_card.add_widget(self.row_hwcode)
-        self.hw_card.add_widget(self.row_hwver)
-        self.hw_card.add_widget(self.row_sec)
-        self.hw_card.add_widget(self.row_sla)
-        self.hw_card.add_widget(self.row_protocol)
+        self.hw_card = M3Card("Hardware")
+        self.hw_card.layout.setContentsMargins(18, 12, 18, 12)
+        self.hw_card.layout.setSpacing(2)
+        self.hw_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.row_cpu = InfoRow("CPU Type", "-", compact=True)
+        self.row_hwcode = InfoRow("HW Code / Subcode", "-", compact=True)
+        self.row_hwver = InfoRow("HW Version / SW Version", "-", compact=True)
+        self.row_sec = InfoRow("Security Config", "-", compact=True)
+        self.row_sla = InfoRow("SoC ID", "-", compact=True)
+        self.row_protocol = InfoRow("Connection Protocol", "-", compact=True)
+
+        for row in (
+            self.row_cpu,
+            self.row_hwcode,
+            self.row_hwver,
+            self.row_sec,
+            self.row_sla,
+            self.row_protocol,
+        ):
+            self.hw_card.layout.addWidget(row, stretch=1)
         details.addWidget(self.hw_card, stretch=1)
 
         self.storage_card = M3Card("Storage")
-        self.row_st_type = InfoRow("Storage Type", "-")
-        self.row_st_vendor = InfoRow("Vendor ID / Name", "-")
-        self.row_st_id = InfoRow("UFS ID", "-")
-        self.row_st_block = InfoRow("Block Size", "-")
-        self.row_st_cap = InfoRow("User Area Capacity", "-")
-        self.row_st_boot = InfoRow("Boot Partitions", "-")
+        self.storage_card.layout.setContentsMargins(18, 12, 18, 12)
+        self.storage_card.layout.setSpacing(2)
+        self.storage_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.row_st_type = InfoRow("Storage Type", "-", compact=True)
+        self.row_st_vendor = InfoRow("Vendor ID / Name", "-", compact=True)
+        self.row_st_id = InfoRow("UFS ID", "-", compact=True)
+        self.row_st_block = InfoRow("Block Size", "-", compact=True)
+        self.row_st_cap = InfoRow("User Area Capacity", "-", compact=True)
+        self.row_st_boot = InfoRow("Boot Partitions", "-", compact=True)
 
-        self.storage_card.add_widget(self.row_st_type)
-        self.storage_card.add_widget(self.row_st_vendor)
-        self.storage_card.add_widget(self.row_st_id)
-        self.storage_card.add_widget(self.row_st_block)
-        self.storage_card.add_widget(self.row_st_cap)
-        self.storage_card.add_widget(self.row_st_boot)
+        for row in (
+            self.row_st_type,
+            self.row_st_vendor,
+            self.row_st_id,
+            self.row_st_block,
+            self.row_st_cap,
+            self.row_st_boot,
+        ):
+            self.storage_card.layout.addWidget(row, stretch=1)
         details.addWidget(self.storage_card, stretch=1)
-        layout.addLayout(details)
-        layout.addStretch()
-        scroll.setWidget(widget)
 
-        device_buttons = (reboot_system, reboot_fastboot, card_slot.btn, card_wipe.btn)
-        button_width = max(button.sizeHint().expandedTo(button.minimumSize()).width() for button in device_buttons)
-        button_height = card_slot.btn.minimumHeight()
-        for button in device_buttons:
-            button.setFixedSize(button_width, button_height)
-
-        return scroll
+        layout.addLayout(details, stretch=1)
+        return widget
 
     def _build_firmware_tab(self) -> QWidget:
         widget = QWidget()
@@ -749,6 +881,80 @@ class MainWindow(QMainWindow):
         return widget
 
 
+    def _set_custom_loader_controls_enabled(self, enabled: bool):
+        for widget in (
+            getattr(self, "btn_select_preloader", None),
+            getattr(self, "btn_clear_preloader", None),
+            getattr(self, "btn_select_da", None),
+            getattr(self, "btn_clear_da", None),
+        ):
+            if widget is not None:
+                widget.setEnabled(enabled)
+
+    def _apply_custom_preloader(self, filepath: Optional[str]):
+        cleaned = (filepath or "").strip()
+        if cleaned:
+            self.engine.set_custom_preloader(cleaned)
+            self.edit_custom_preloader.setText(os.path.basename(cleaned))
+            self.edit_custom_preloader.setToolTip(cleaned)
+            self.btn_clear_preloader.setVisible(True)
+            self._on_log("info", f"Custom Preloader selected: {cleaned}")
+        else:
+            self.engine.set_custom_preloader(None)
+            self.edit_custom_preloader.clear()
+            self.edit_custom_preloader.setToolTip("")
+            self.btn_clear_preloader.setVisible(False)
+            self._on_log("info", "Custom Preloader cleared; using built-in Preloader.")
+
+    def _select_custom_preloader(self):
+        if self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
+            return
+        filepath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Custom Preloader Binary",
+            "",
+            "Preloader Files (*.bin *.img);;All Files (*)",
+        )
+        if filepath:
+            self._apply_custom_preloader(filepath)
+
+    def _clear_custom_preloader(self):
+        if self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
+            return
+        self._apply_custom_preloader(None)
+
+    def _apply_custom_da(self, filepath: Optional[str]):
+        cleaned = (filepath or "").strip()
+        if cleaned:
+            self.engine.set_custom_da(cleaned)
+            self.edit_custom_da.setText(os.path.basename(cleaned))
+            self.edit_custom_da.setToolTip(cleaned)
+            self.btn_clear_da.setVisible(True)
+            self._on_log("info", f"Custom DA selected: {cleaned}")
+        else:
+            self.engine.set_custom_da(None)
+            self.edit_custom_da.clear()
+            self.edit_custom_da.setToolTip("")
+            self.btn_clear_da.setVisible(False)
+            self._on_log("info", "Custom DA cleared; using built-in DA.")
+
+    def _select_custom_da(self):
+        if self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
+            return
+        filepath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Custom Download Agent (DA)",
+            "",
+            "Download Agent Files (*.bin);;All Files (*)",
+        )
+        if filepath:
+            self._apply_custom_da(filepath)
+
+    def _clear_custom_da(self):
+        if self.engine.is_connected or (self.worker is not None and self.worker.isRunning()):
+            return
+        self._apply_custom_da(None)
+
     def _update_connection_ui(
         self,
         is_connected: bool,
@@ -761,6 +967,7 @@ class MainWindow(QMainWindow):
             "Rebooting ends the current USB session." if is_connected
             else "Connect a phone to choose where it boots."
         )
+        self._set_custom_loader_controls_enabled(not is_connected and not worker_busy)
         if is_connected:
             self.btn_connect.setEnabled(False)
             self.btn_connect.setText("Phone connected")
@@ -833,8 +1040,9 @@ class MainWindow(QMainWindow):
         self.btn_connect.setEnabled(False)
         self.btn_abort.setEnabled(True)
         self.reboot_actions.setEnabled(False)
+        self._set_custom_loader_controls_enabled(False)
         self.status_badge.set_busy("CONNECTING...")
-        self.status_label.setText("Waiting for Preloader mode. Plug in the powered-off phone.")
+        self.status_label.setText("Waiting for Preloader / BROM mode. Plug in the powered-off phone.")
         self.progress_bar.setValue(0)
 
         self.worker = WorkerThread("connect", self.engine)

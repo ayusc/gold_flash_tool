@@ -1236,9 +1236,11 @@ class DAXFlash(metaclass=LogBase):
                     self.info("No preloader given. Searching for preloader")
                     found = False
                     from core.gold_resolver import resolve_gold_preloader
-                    gold_pl = resolve_gold_preloader(self.pathconfig)
-                    if os.path.exists(gold_pl):
-                        self.daconfig.extract_emi(gold_pl)
+                    pl_cand = getattr(self.config, "preloader_filename", None)
+                    if not (pl_cand and os.path.exists(pl_cand)):
+                        pl_cand = resolve_gold_preloader(self.pathconfig)
+                    if pl_cand and os.path.exists(pl_cand):
+                        self.daconfig.extract_emi(pl_cand)
                         if self.daconfig.emi and self.send_emi(self.daconfig.emi):
                             found = True
                     if not found:

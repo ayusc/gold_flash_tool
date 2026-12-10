@@ -50,19 +50,29 @@ class DaHandler(metaclass=LogBase):
 
         from core.gold_resolver import resolve_gold_da, resolve_gold_preloader
 
-        gold_da = resolve_gold_da(mtk.pathconfig)
-        gold_pl = resolve_gold_preloader(mtk.pathconfig)
-        mtk.config.loader = gold_da
-        mtk.config.preloader_filename = gold_pl
-        if os.path.exists(gold_pl):
-            with open(gold_pl, "rb") as rf:
+        da_path = (
+            mtk.config.loader
+            if (getattr(mtk.config, "loader", None) and os.path.exists(mtk.config.loader))
+            else resolve_gold_da(mtk.pathconfig)
+        )
+        pl_path = (
+            mtk.config.preloader_filename
+            if (getattr(mtk.config, "preloader_filename", None) and os.path.exists(mtk.config.preloader_filename))
+            else resolve_gold_preloader(mtk.pathconfig)
+        )
+
+        mtk.config.loader = da_path
+        mtk.config.preloader_filename = pl_path
+        if not getattr(mtk.config, "preloader", None) and pl_path and os.path.exists(pl_path):
+            with open(pl_path, "rb") as rf:
                 mtk.config.preloader = rf.read()
 
-        self.info("Dimensity 6080 / MT6833 detected in Preloader mode.")
-        self.info(f"Using device DA: {gold_da}")
-        self.info(f"Using device Preloader: {gold_pl}")
-        mtk.daloader.daconfig.loader = gold_da
-        mtk.daloader.daconfig.extract_emi(gold_pl)
+        conn_mode = "BROM mode" if getattr(mtk.config, "is_brom", False) else "Preloader mode"
+        self.info(f"Dimensity 6080 / MT6833 detected in {conn_mode}.")
+        self.info(f"Using device DA: {da_path}")
+        self.info(f"Using device Preloader: {pl_path}")
+        mtk.daloader.daconfig.loader = da_path
+        mtk.daloader.daconfig.extract_emi(mtk.config.preloader or pl_path)
         mtk.daloader.patch = False
 
         if not mtk.daloader.upload_da(preloader=mtk.config.preloader):

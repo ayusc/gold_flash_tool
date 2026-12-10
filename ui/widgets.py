@@ -94,11 +94,12 @@ class M3Card(QFrame):
         self.layout.addLayout(layout)
 
 class InfoRow(QWidget):
-    def __init__(self, key: str, value: str = "-", parent=None):
+    def __init__(self, key: str, value: str = "-", parent=None, compact: bool = False):
         super().__init__(parent)
-        self.setMinimumHeight(26)
+        self.setMinimumHeight(22 if compact else 26)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 3, 0, 3)
+        v_pad = 1 if compact else 3
+        layout.setContentsMargins(0, v_pad, 0, v_pad)
         layout.setSpacing(10)
 
         self.key_lbl = QLabel(key)
