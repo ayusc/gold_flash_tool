@@ -63,6 +63,7 @@ hiddenimports = (
         'core',
         'core.device_info',
         'core.gold_resolver',
+        'core.logo_signer',
         'core.scatter_parser',
         'core.engine',
         'core.paths',

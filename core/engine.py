@@ -8,6 +8,7 @@ from typing import List, Optional, Callable, Dict, Any
 
 from core.device_info import PartitionInfo, DeviceInfo, StorageInfo
 from core.gold_resolver import resolve_gold_da, resolve_gold_preloader, resolve_gold_kaeru, resolve_gold_lk
+from core.logo_signer import prepare_logo_image
 
 SUPPORTED_HW_CODE = 0x989
 SUPPORTED_HW_SUB_CODE = 0x8A00
@@ -795,8 +796,15 @@ class GoldEngine:
             return False
 
         target_low = target_part.name.lower()
+        flash_filepath = in_filepath
+        is_temp_logo = False
         try:
-            file_size = os.path.getsize(in_filepath)
+            if target_low in ("logo", "logo_a", "logo_b"):
+                flash_filepath, is_temp_logo = prepare_logo_image(in_filepath)
+                if is_temp_logo:
+                    self.log("info", f"Prepared signed logo image for [{target_part.name}] (stock cert wrapper applied).")
+
+            file_size = os.path.getsize(flash_filepath)
 
             if file_size > target_part.size_bytes:
                 self.log("error", f"File size ({file_size} bytes) exceeds partition capacity ({target_part.size_bytes} bytes)!")
@@ -822,7 +830,7 @@ class GoldEngine:
             res = self.mtk.daloader.writeflash(
                 addr=addr,
                 length=file_size,
-                filename=in_filepath,
+                filename=flash_filepath,
                 offset=0,
                 parttype=parttype,
                 display=True,
@@ -837,6 +845,12 @@ class GoldEngine:
         except Exception as e:
             self.log("error", f"Exception writing [{target_part.name}]: {e}")
             return False
+        finally:
+            if is_temp_logo and flash_filepath != in_filepath and os.path.exists(flash_filepath):
+                try:
+                    os.remove(flash_filepath)
+                except OSError:
+                    pass
 
     def erase_partition(self, part_name: str) -> bool:
         if not self.is_connected or not self.mtk or not self.mtk.daloader:
