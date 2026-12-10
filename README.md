@@ -1,9 +1,10 @@
 # Gold Flash Tool
 
-Desktop flashing utility for **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (gold/iron). Connects directly over MediaTek Preloader USB without needing fastboot or an authorized Xiaomi account.
+Desktop flashing utility for **Redmi Note 13 5G**, **Redmi Note 13R Pro**, and **POCO X6 Neo** (gold/iron). 
+Connects directly over MediaTek Preloader USB without needing fastboot or an authorized Xiaomi service account.
 
 > [!CAUTION]
-> Flashing, erasing, or modifying bootloader partitions can brick your device or wipe user data. Back up critical partitions before making changes, double-check that any firmware matches your exact device model, and do not unplug the USB cable while an operation is running.
+> Flashing, erasing, or modifying critical partitions can brick your device or wipe user data. Back up critical partitions before making changes, double-check that any firmware matches your exact device model, and do not unplug the USB cable while an operation is running.
 
 ## Features
 
