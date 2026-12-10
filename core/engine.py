@@ -953,6 +953,24 @@ class GoldEngine:
             self.log("error", "Failed to format any wipe partitions.")
             return False
 
+    def erase_frp(self) -> bool:
+        if not self.is_connected or not self.mtk or not self.mtk.daloader:
+            self.log("error", "Device is not connected.")
+            return False
+
+        part = next((p for p in self.device_info.partitions if p.name.lower() == "frp"), None)
+        if not part:
+            self.log("error", "FRP partition ('frp') not found in partition table.")
+            return False
+
+        self.log("warning", f"Removing FRP Lock: erasing [{part.name}] ({part.human_size})...")
+        ok = self.erase_partition(part.name)
+        if ok:
+            self.log("success", "FRP lock removed successfully (frp partition erased).")
+            return True
+        self.log("error", "Failed to erase FRP partition.")
+        return False
+
     def _flash_preloader_both_slots(self) -> bool:
         pl_path = self.get_effective_preloader_path()
         if not pl_path or not os.path.exists(pl_path):

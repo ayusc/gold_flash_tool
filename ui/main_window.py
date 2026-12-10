@@ -127,6 +127,10 @@ class WorkerThread(QThread):
                 res = self.engine.lock_bootloader()
                 self.finished_signal.emit(res, "lock_bl", None)
 
+            elif self.task_type == "erase_frp":
+                res = self.engine.erase_frp()
+                self.finished_signal.emit(res, "erase_frp", None)
+
             elif self.task_type == "change_slot":
                 target_slot = self.kwargs.get("target_slot")
                 new_slot = self.engine.change_active_slot(target_slot=target_slot)
@@ -818,6 +822,16 @@ class MainWindow(QMainWindow):
         card_lock.clicked.connect(self._quick_lock_bl)
         cards_layout.addWidget(card_lock)
 
+        card_frp = ActionCard(
+            "icon_frp.png",
+            "Remove FRP Lock",
+            "Erases frp partition to remove frp lock from device",
+            button_text="Erase FRP",
+            parent=self
+        )
+        card_frp.clicked.connect(self._quick_erase_frp)
+        cards_layout.addWidget(card_frp)
+
         card_efs = ActionCard(
             "icon_backup.png",
             "Backup Critical Partitions",
@@ -838,8 +852,19 @@ class MainWindow(QMainWindow):
         card_gpt.clicked.connect(self._quick_export_gpt)
         cards_layout.addWidget(card_gpt)
 
-        buttons = [card.btn for card in (card_unlock, card_lock, card_efs, card_gpt)]
-        button_width = max(button.sizeHint().expandedTo(button.minimumSize()).width() for button in buttons)
+        buttons = [card.btn for card in (card_unlock, card_lock, card_frp, card_efs, card_gpt)]
+        for button in buttons:
+            button.ensurePolished()
+        button_width = max(
+            180,
+            *(
+                max(
+                    button.sizeHint().expandedTo(button.minimumSize()).width(),
+                    button.fontMetrics().horizontalAdvance(button.text()) + 48,
+                )
+                for button in buttons
+            ),
+        )
         for button in buttons:
             button.setFixedWidth(button_width)
 
@@ -1694,6 +1719,42 @@ class MainWindow(QMainWindow):
         self.worker.finished_signal.connect(self._on_worker_finished)
         self.worker.start()
 
+    def _quick_erase_frp(self):
+        if not self.engine.is_connected:
+            self._show_phone_not_connected()
+            return
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.warning(
+                self, "Operation in progress",
+                "Wait for the current operation to finish, then try again."
+            )
+            return
+
+        reply = QMessageBox.warning(
+            self,
+            "Confirm FRP Lock Removal",
+            "This will erase the frp partition to remove FRP lock from the device. Continue?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        self.btn_connect.setEnabled(False)
+        self.btn_abort.setEnabled(True)
+        self.reboot_actions.setEnabled(False)
+        self.btn_flash_firmware.setEnabled(False)
+        self._set_custom_loader_controls_enabled(False)
+        self.status_badge.set_busy("ERASING FRP...")
+        self.status_label.setText("Erasing FRP partition...")
+        self.progress_bar.setValue(0)
+
+        self.worker = WorkerThread("erase_frp", self.engine)
+        self.worker.log_signal.connect(self._on_log)
+        self.worker.progress_signal.connect(self._on_progress)
+        self.worker.finished_signal.connect(self._on_worker_finished)
+        self.worker.start()
+
     def _quick_change_slot(self):
         if not self.engine.is_connected:
             self._show_phone_not_connected()
@@ -1881,6 +1942,20 @@ class MainWindow(QMainWindow):
             else:
                 self.status_label.setText("Spoof Lock State Failed.")
                 QMessageBox.warning(self, "Could not spoof lock state", "Check the Console tab for details.")
+
+        elif task_type == "erase_frp":
+            if success:
+                self.status_label.setText("FRP Lock Removed Successfully!")
+                QMessageBox.information(
+                    self, "FRP Lock Removed",
+                    "The frp partition has been erased and FRP lock has been removed."
+                )
+            else:
+                self.status_label.setText("Failed to remove FRP lock.")
+                QMessageBox.warning(
+                    self, "Could not remove FRP lock",
+                    "Failed to erase the frp partition. Check the Console tab for details."
+                )
 
         elif task_type == "change_slot":
             if success and data:
